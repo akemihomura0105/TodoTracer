@@ -1,0 +1,211 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using TodoTracer.Core;
+using TodoTracer.Core.Abstractions;
+using TodoTracer.Core.Models;
+using TodoTracer.Core.Services;
+using TodoTracer.Core.Settings;
+using TodoTracer.Infrastructure.Data;
+using TodoTracer.Infrastructure.Services;
+
+namespace TodoTracer.Tests;
+
+public sealed class StatisticsServiceTests
+{
+    private sealed class FixedClock(DateTime utcNow, DateTime localNow) : IClock
+    {
+        public DateTime UtcNow => utcNow;
+        public DateTime LocalNow => localNow;
+        public DateOnly LocalToday => DateOnly.FromDateTime(localNow);
+        public TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
+    }
+
+    [Fact]
+    public void MondayOfWeek_aligns_to_week_start()
+    {
+        var wed = new DateOnly(2026, 5, 13);
+        Assert.Equal(new DateOnly(2026, 5, 11), StatisticsService.MondayOfWeek(wed));
+
+        var mon = new DateOnly(2026, 5, 11);
+        Assert.Equal(mon, StatisticsService.MondayOfWeek(mon));
+    }
+
+    [Fact]
+    public async Task Day_stats_bucket_by_segment_start_local_date()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            var todo = new Todo { Id = Guid.NewGuid(), Title = "A", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow };
+            ctx.Todos.Add(todo);
+            ctx.TimeSegments.Add(new TimeSegment
+            {
+                Id = Guid.NewGuid(),
+                TodoId = todo.Id,
+                Todo = todo,
+                StartedAtUtc = new DateTime(2026, 1, 2, 23, 0, 0, DateTimeKind.Utc),
+                EndedAtUtc = new DateTime(2026, 1, 3, 1, 0, 0, DateTimeKind.Utc)
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var stats = new StatisticsService(factory, new FixedClock(DateTime.UtcNow, DateTime.Now));
+        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2026, 1, 2, 23, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Local));
+
+        var rows = await stats.GetDayAsync(day, descending: true);
+        Assert.Single(rows);
+        Assert.True(rows[0].TotalDuration > TimeSpan.Zero);
+    }
+
+    private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
+public sealed class TodayRefreshTests
+{
+    [Fact]
+    public async Task Refresh_removes_today_and_assigns_inbox_when_empty_tags_remain()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid todayId;
+        Guid inboxId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            todayId = Guid.NewGuid();
+            inboxId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = todayId, Kind = TagKind.Today, DisplayName = "今日" });
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoId, Title = "x", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = todayId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var settingsSvc = new AppSettingsService(factory);
+        var cfg = await settingsSvc.GetAsync();
+        cfg.TodayRefreshEnabled = true;
+        cfg.TodayRefreshTime = new TimeOnly(0, 0);
+        cfg.LastTodayRefreshLocalDate = null;
+        await settingsSvc.SaveAsync(cfg);
+
+        var tags = new TagRegistry(factory);
+        var clock = new TodayFixedClock(new DateTime(2026, 5, 10, 8, 0, 0), new DateOnly(2026, 5, 10));
+
+        var sched = new TodayRefreshScheduler(factory, clock, settingsSvc, tags);
+        await sched.RunIfDueAsync();
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.DoesNotContain(todayId, tagIds);
+            Assert.Contains(inboxId, tagIds);
+        }
+    }
+
+    private sealed class TodayFixedClock(DateTime localNowDateTime, DateOnly today) : IClock
+    {
+        public DateTime UtcNow => DateTime.UtcNow;
+        public DateTime LocalNow => localNowDateTime;
+        public DateOnly LocalToday => today;
+        public TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
+    }
+
+    private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
+public sealed class SmartListQueryTests
+{
+    [Fact]
+    public async Task And_mode_requires_all_tags()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid t1;
+        Guid t2;
+        Guid listId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            t1 = Guid.NewGuid();
+            t2 = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = t1, Kind = TagKind.Custom, DisplayName = "a" });
+            ctx.Tags.Add(new Tag { Id = t2, Kind = TagKind.Custom, DisplayName = "b" });
+
+            var todoBoth = Guid.NewGuid();
+            var todoOne = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoBoth, Title = "both", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.Todos.Add(new Todo { Id = todoOne, Title = "one", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoBoth, TagId = t1 });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoBoth, TagId = t2 });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoOne, TagId = t1 });
+
+            listId = Guid.NewGuid();
+            ctx.SmartLists.Add(new SmartList
+            {
+                Id = listId,
+                Name = "and",
+                CombineMode = SmartListCombineMode.And
+            });
+            ctx.SmartListTags.Add(new SmartListTag { SmartListId = listId, TagId = t1 });
+            ctx.SmartListTags.Add(new SmartListTag { SmartListId = listId, TagId = t2 });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var tags = new TagRegistry(factory);
+        var q = new TodoQueryService(factory, tags);
+        var rows = await q.QuerySmartListAsync(listId);
+        Assert.Single(rows);
+        Assert.Equal("both", rows[0].Title);
+    }
+
+    private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
+public sealed class HotkeyConfigValidationTests
+{
+    [Fact]
+    public void Detects_duplicate_modifier_key_combo()
+    {
+        var list = new List<HotkeyBindingDto>
+        {
+            new(Guid.NewGuid(), HotkeyAction.ActivateMainWindow, HotkeyModifiers.Control, 0x54, null),
+            new(Guid.NewGuid(), HotkeyAction.QuickCreateTodo, HotkeyModifiers.Control, 0x54, null),
+        };
+        var c = HotkeyConfigValidation.FindModifierKeyConflicts(list);
+        Assert.Single(c);
+    }
+}

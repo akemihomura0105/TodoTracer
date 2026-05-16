@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TodoTracer.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    IsTabStop="True"
+    PreviewKeyDown="OnPagePreviewKeyDown"
+    Style="{StaticResource PageChromeStyle}">
+    <ScrollViewer Background="{StaticResource AppChromeBrush}">
+        <StackPanel Padding="20" Spacing="14" MaxWidth="720">
+            <TextBlock FontSize="28" FontWeight="SemiBold" Text="设置" />
+
+            <TextBlock Text="今日刷新" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <ToggleSwitch x:Name="TodayEnabled" OnContent="启用" OffContent="关闭" />
+            <TimePicker x:Name="TodayTime" Header="触发时间（本地）" />
+
+            <TextBlock Text="计时候选列表" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <ComboBox x:Name="CandidateMode" Width="360">
+                <ComboBoxItem Content="今日未完成" Tag="today" />
+                <ComboBoxItem Content="最近 N 条" Tag="recent" />
+                <ComboBoxItem Content="固定队列" Tag="pinned" />
+            </ComboBox>
+            <NumberBox x:Name="RecentN" Header="RecentN" Minimum="1" Maximum="100" SpinButtonPlacementMode="Inline" />
+
+            <ToggleSwitch x:Name="AutoStartSwitch" Header="切换待办时自动开始计时" OnContent="是" OffContent="否" />
+            <ToggleSwitch x:Name="AllowCompletedSwitch" Header="允许对已完成项启动计时" OnContent="是" OffContent="否" />
+
+            <TextBlock Text="全局快捷键" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <TextBlock
+                Text="点击「录制」后按下组合键（需至少包含 Ctrl / Shift / Alt / Win 之一）。若多条动作使用相同组合，保存时会提示冲突。"
+                TextWrapping="Wrap"
+                Opacity="0.85" />
+            <InfoBar
+                x:Name="HotkeyRecordInfo"
+                IsOpen="False"
+                Severity="Informational"
+                IsClosable="False"
+                Title="录制中" />
+            <StackPanel x:Name="HotkeysPanel" Spacing="10" />
+
+            <TextBlock Text="展示名（保留标签）" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <TextBox x:Name="TodayName" Header="今日标签展示名" />
+            <TextBox x:Name="InboxName" Header="未完成（兜底）展示名" />
+
+            <Button
+                Click="OnSave"
+                Content="保存"
+                HorizontalAlignment="Left"
+                Style="{StaticResource PrimaryAction}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

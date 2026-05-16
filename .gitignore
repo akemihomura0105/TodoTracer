@@ -1,0 +1,56 @@
+## Build
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+[Aa]rtifacts/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]uild/
+
+## Visual Studio
+.vs/
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.rsuser
+
+## Rider / VS Code / Cursor
+.idea/
+.vscode/
+*.DotSettings.user
+
+## NuGet
+*.nupkg
+**/packages/*
+project.lock.json
+
+## WinUI / MSIX
+AppPackages/
+BundleArtifacts/
+*.appx
+*.appxbundle
+*.msix
+*.msixbundle
+*.pfx
+
+## Test / coverage
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.coverage
+*.coveragexml
+
+## OS
+Thumbs.db
+[Dd]esktop.ini
+*.swp
+*~
+
+## Local tooling
+.mcps/

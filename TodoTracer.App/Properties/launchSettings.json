@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "TodoTracer.App (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "TodoTracer.App (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

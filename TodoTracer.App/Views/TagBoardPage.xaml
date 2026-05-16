@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TodoTracer.App.Views.TagBoardPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TodoTracer.App.Controls"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:views="using:TodoTracer.App.Views"
+    mc:Ignorable="d"
+    Style="{StaticResource PageChromeStyle}">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Margin="32,28,32,12" Spacing="0">
+            <TextBlock x:Name="TitleText" Style="{StaticResource PageHeaderTitleTextStyle}" Text="标签" />
+            <TextBlock x:Name="SubtitleText" Style="{StaticResource PageHeaderSubtitleTextStyle}" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Padding="28,0,32,16" Spacing="10">
+                <ItemsControl x:Name="ActiveList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="views:TodoItemVm">
+                            <controls:TaskListItemView
+                                Margin="0,0,0,6"
+                                CompleteStateChanged="OnTaskRowCompleteChanged"
+                                ViewModel="{x:Bind}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Expander
+                    x:Name="CompletedExpander"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    IsExpanded="True">
+                    <Expander.Header>
+                        <Border
+                            HorizontalAlignment="Left"
+                            Padding="10,8"
+                            Background="{StaticResource CompletedPillBrush}"
+                            CornerRadius="20">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <FontIcon
+                                    x:Name="CompletedHeaderChevron"
+                                    Margin="0,0,2,0"
+                                    FontFamily="{ThemeResource SymbolThemeFontFamily}"
+                                    FontSize="12"
+                                    Foreground="{StaticResource MutedForegroundBrush}"
+                                    Glyph="&#xE70D;"
+                                    RenderTransformOrigin="0.5,0.5">
+                                    <FontIcon.RenderTransform>
+                                        <RotateTransform Angle="0" />
+                                    </FontIcon.RenderTransform>
+                                </FontIcon>
+                                <TextBlock
+                                    x:Name="CompletedHeaderText"
+                                    VerticalAlignment="Center"
+                                    FontSize="14"
+                                    FontWeight="SemiBold"
+                                    Foreground="{StaticResource MutedForegroundBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </Expander.Header>
+                    <ItemsControl x:Name="CompletedList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="views:TodoItemVm">
+                                <controls:TaskListItemView
+                                    Margin="0,0,0,6"
+                                    CompleteStateChanged="OnTaskRowCompleteChanged"
+                                    ViewModel="{x:Bind}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Expander>
+            </StackPanel>
+        </ScrollViewer>
+
+        <controls:QuickAddBar
+            x:Name="QuickAdd"
+            Grid.Row="2"
+            Margin="28,0,32,24"
+            Submit="OnQuickAddSubmit" />
+    </Grid>
+</Page>

@@ -1,0 +1,77 @@
+using Microsoft.EntityFrameworkCore;
+using TodoTracer.Core.Abstractions;
+using TodoTracer.Core.Dtos;
+using TodoTracer.Core.Models;
+using TodoTracer.Core.Services;
+using TodoTracer.Infrastructure.Data;
+
+namespace TodoTracer.Infrastructure.Services;
+
+public sealed class StatisticsService(IDbContextFactory<TodoTracerDbContext> dbFactory, IClock clock) : IStatisticsService
+{
+    public Task<IReadOnlyList<StatisticsRowDto>> GetDayAsync(DateOnly localDate, bool descending, CancellationToken cancellationToken = default) =>
+        AggregateAsync(localDate, localDate, descending, cancellationToken);
+
+    public Task<IReadOnlyList<StatisticsRowDto>> GetWeekAsync(DateOnly anyLocalDateInWeek, bool descending, CancellationToken cancellationToken = default)
+    {
+        var start = MondayOfWeek(anyLocalDateInWeek);
+        var end = start.AddDays(6);
+        return AggregateAsync(start, end, descending, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<StatisticsRowDto>> GetMonthAsync(int year, int month, bool descending, CancellationToken cancellationToken = default)
+    {
+        var start = new DateOnly(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        return AggregateAsync(start, end, descending, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<StatisticsRowDto>> AggregateAsync(
+        DateOnly fromInclusive,
+        DateOnly toInclusive,
+        bool descending,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var tz = clock.LocalTimeZone;
+        var nowUtc = clock.UtcNow;
+
+        var segments = await db.TimeSegments.AsNoTracking().Include(x => x.Todo).ToListAsync(cancellationToken);
+
+        var totals = new Dictionary<Guid, (string Title, TimeSpan Total)>();
+
+        foreach (var segment in segments)
+        {
+            var ended = segment.EndedAtUtc ?? nowUtc;
+            var duration = ended - segment.StartedAtUtc;
+            if (duration < TimeSpan.Zero)
+                continue;
+
+            var bucket = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(segment.StartedAtUtc, tz).Date);
+            if (bucket < fromInclusive || bucket > toInclusive)
+                continue;
+
+            if (!totals.TryGetValue(segment.TodoId, out var row))
+            {
+                row = (segment.Todo.Title, TimeSpan.Zero);
+            }
+
+            row.Total += duration;
+            totals[segment.TodoId] = row;
+        }
+
+        var ordered = totals.Select(kv => new StatisticsRowDto(kv.Key, kv.Value.Title, kv.Value.Total));
+        ordered = descending
+            ? ordered.OrderByDescending(x => x.TotalDuration)
+            : ordered.OrderBy(x => x.TotalDuration);
+
+        return ordered.ToList();
+    }
+
+    internal static DateOnly MondayOfWeek(DateOnly day)
+    {
+        var dt = day.ToDateTime(TimeOnly.MinValue);
+        var delta = ((int)dt.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
+        return DateOnly.FromDateTime(dt.AddDays(-delta));
+    }
+}
