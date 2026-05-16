@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    「标签在上方」优先指下拉列表向上展开（Popup Placement），见 QuickAddBar.xaml.cs。
+    若需将整个标签选择器移到标题输入框之上，可将下方 Grid 改为两行并把 TagCombo 放到第一行。
+-->
 <UserControl
     x:Class="TodoTracer.App.Controls.QuickAddBar"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -12,13 +16,18 @@
         CornerRadius="10"
         BorderBrush="{StaticResource AppBorderBrush}"
         BorderThickness="1">
-        <Grid ColumnSpacing="14">
+        <Grid ColumnSpacing="14" RowSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <FontIcon
+                Grid.Row="0"
+                Grid.RowSpan="2"
                 Grid.Column="0"
                 VerticalAlignment="Center"
                 FontSize="18"
@@ -27,6 +36,7 @@
                 IsTabStop="False" />
             <TextBox
                 x:Name="Input"
+                Grid.Row="0"
                 Grid.Column="1"
                 MinHeight="40"
                 TabIndex="0"
@@ -37,21 +47,61 @@
                 PlaceholderText="添加任务"
                 TextWrapping="NoWrap"
                 VerticalAlignment="Center" />
-            <ComboBox
-                x:Name="TagCombo"
-                Grid.Column="2"
-                MinWidth="148"
-                MaxWidth="220"
-                MinHeight="40"
-                TabIndex="1"
-                VerticalAlignment="Center"
-                DisplayMemberPath="DisplayName"
-                DropDownOpened="OnTagComboDropDownOpened"
-                Header="标签（可选）"
-                IsEditable="False"
-                IsTabStop="True"
-                GotFocus="OnTagComboGotFocus"
-                PreviewKeyDown="OnTagComboPreviewKeyDown" />
+            <StackPanel
+                Grid.Row="1"
+                Grid.Column="1"
+                Orientation="Horizontal"
+                Spacing="8">
+                <ItemsControl x:Name="SelectedTagsChips">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border
+                                Margin="0,0,8,4"
+                                Padding="6,4,4,4"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top"
+                                Background="{StaticResource AppBorderBrush}"
+                                CornerRadius="6">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontSize="12"
+                                        Text="{Binding DisplayName}" />
+                                    <Button
+                                        Padding="4,2"
+                                        MinWidth="0"
+                                        MinHeight="0"
+                                        AutomationProperties.Name="移除标签"
+                                        Click="OnRemoveSelectedTagClick"
+                                        IsTabStop="False"
+                                        Style="{StaticResource SidebarSecondaryButtonStyle}">
+                                        <FontIcon FontSize="10" Glyph="&#xE711;" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ComboBox
+                    x:Name="TagCombo"
+                    MinWidth="148"
+                    MaxWidth="220"
+                    MinHeight="36"
+                    TabIndex="1"
+                    VerticalAlignment="Top"
+                    DisplayMemberPath="DisplayName"
+                    DropDownOpened="OnTagComboDropDownOpened"
+                    Header="标签（可选）"
+                    IsEditable="False"
+                    IsTabStop="True"
+                    PreviewKeyDown="OnTagComboPreviewKeyDown"
+                    SelectionChanged="OnTagComboSelectionChanged" />
+            </StackPanel>
         </Grid>
     </Border>
 </UserControl>

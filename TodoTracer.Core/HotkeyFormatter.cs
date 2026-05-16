@@ -1,4 +1,5 @@
 using System.Text;
+using TodoTracer.Core.Services;
 using TodoTracer.Core.Settings;
 
 namespace TodoTracer.Core;
@@ -59,5 +60,26 @@ public static class HotkeyFormatter
             0x28 => "↓",
             _ => $"VK_0x{vk:X2}"
         };
+    }
+
+    /// <summary>用于注册失败提示：区分前台/后台槽位。</summary>
+    public static string FormatRegistrationFailureLine(HotkeyRegistrationFailure f)
+    {
+        uint mods;
+        uint vk;
+        if (f.Slot == HotkeyRegistrationSlot.Background)
+        {
+            mods = (uint)(f.Binding.BackgroundModifiers ?? f.Binding.Modifiers) & 0x000Fu;
+            vk = f.Binding.BackgroundVirtualKey ?? f.Binding.VirtualKey;
+        }
+        else
+        {
+            mods = (uint)f.Binding.Modifiers & 0x000Fu;
+            vk = f.Binding.VirtualKey;
+        }
+
+        var slotLabel = f.Slot == HotkeyRegistrationSlot.Background ? "后台" : "前台";
+        return $"• {HotkeyLocalization.ActionDisplayName(f.Binding.Action)}（{slotLabel}）：" +
+               $"{Format(mods, vk)} — {HotkeyWin32Error.Describe(f.Win32ErrorCode)}";
     }
 }

@@ -59,15 +59,17 @@ public sealed class HotkeyBindingHelpersTests
     }
 
     [Fact]
-    public void TimerStartPause_with_key_is_registerable()
+    public void Distinct_background_requires_allow_background_and_different_combo()
     {
-        var b = new HotkeyBindingDto(
-            Guid.NewGuid(),
-            HotkeyAction.TimerStartPause,
-            HotkeyModifiers.Control,
-            0x53,
-            null,
-            null);
-        Assert.True(HotkeyBindingHelpers.IsRegisterable(b));
+        var same = new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerStartPause, HotkeyModifiers.Control, 0x53,
+            null, null, true, HotkeyModifiers.Control, 0x53);
+        Assert.False(HotkeyBindingHelpers.HasDistinctBackgroundHotkey(same));
+
+        var diff = same with { BackgroundVirtualKey = (uint)'T' };
+        Assert.True(HotkeyBindingHelpers.HasDistinctBackgroundHotkey(diff));
+
+        var offBg = diff with { AllowBackground = false };
+        Assert.True(HotkeyBindingHelpers.HasDistinctBackgroundHotkey(offBg));
+        Assert.False(HotkeyBindingHelpers.UsesSplitForegroundBackgroundRegistration(offBg));
     }
 }

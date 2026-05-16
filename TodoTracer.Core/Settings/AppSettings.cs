@@ -10,7 +10,13 @@ public sealed record HotkeyBindingDto(
     /// <summary>
     /// 是否允许在应用处于后台时触发。为 null 表示配置来自旧版本：按动作沿用旧行为（已移除的「聚焦快速添加」默认 false）。
     /// </summary>
-    bool? AllowBackground = null);
+    bool? AllowBackground = null,
+    /// <summary>
+    /// 后台专用修饰键；与 <see cref="BackgroundVirtualKey"/> 均有效且组合与前台不同时，会额外注册一条全局热键并在非前台时响应。
+    /// </summary>
+    HotkeyModifiers? BackgroundModifiers = null,
+    /// <summary>后台专用主键 VK（与 <see cref="Modifiers"/>/<see cref="VirtualKey"/> 的语义一致）。</summary>
+    uint? BackgroundVirtualKey = null);
 
 [Flags]
 public enum HotkeyModifiers : uint

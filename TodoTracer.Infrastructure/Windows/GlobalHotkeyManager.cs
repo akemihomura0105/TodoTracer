@@ -15,9 +15,19 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
 
     private nint _hwnd;
     private GCHandle _selfPin;
-    private readonly Dictionary<int, HotkeyBindingDto> _idToBinding = new();
+    private readonly Dictionary<int, HotkeyRegistrationEntry> _idToEntry = new();
     private int _nextId = 1;
     private readonly object _gate = new();
+
+    private enum HotkeyDispatchKind
+    {
+        /// <summary>单一注册：<see cref="HotkeyBindingHelpers.GetEffectiveAllowBackground"/> 为 false 时仅前台触发。</summary>
+        Unified,
+        ForegroundOnly,
+        BackgroundOnly
+    }
+
+    private readonly record struct HotkeyRegistrationEntry(HotkeyBindingDto Binding, HotkeyDispatchKind DispatchKind);
 
     public event EventHandler<HotkeyInvokedEventArgs>? HotkeyInvoked;
 
@@ -33,7 +43,7 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
                 return;
 
             _selfPin = GCHandle.Alloc(this);
-        var ok = SetWindowSubclass(_hwnd, SubclassDelegate, SubclassId, (nuint)(nint)GCHandle.ToIntPtr(_selfPin));
+            var ok = SetWindowSubclass(_hwnd, SubclassDelegate, SubclassId, (nuint)(nint)GCHandle.ToIntPtr(_selfPin));
             if (!ok)
             {
                 _selfPin.Free();
@@ -64,54 +74,91 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
                                 HotkeyModifiers.None, 0, null, null),
                         unchecked((int)0x80004003))]); // E_POINTER 占位：窗口句柄未就绪
 
-            // 备份当前已注册映射（id -> binding），用于失败回滚
-            var backupPairs = _idToBinding.OrderBy(x => x.Key).Select(x => x.Value).ToList();
-            var backupIds = _idToBinding.Keys.OrderBy(x => x).ToList();
+            var backupPairs = _idToEntry.OrderBy(x => x.Key).Select(x => x.Value).ToList();
+            var backupIds = _idToEntry.Keys.OrderBy(x => x).ToList();
             foreach (var id in backupIds)
                 _ = UnregisterHotKey(_hwnd, id);
 
-            _idToBinding.Clear();
+            _idToEntry.Clear();
             _nextId = 1;
 
             var failures = new List<HotkeyRegistrationFailure>();
-            foreach (var binding in bindings.Where(HotkeyBindingHelpers.IsRegisterable))
+            var staged = new List<KeyValuePair<int, HotkeyRegistrationEntry>>();
+
+            void StageFailure(HotkeyBindingDto binding, int err, HotkeyRegistrationSlot slot) =>
+                failures.Add(new HotkeyRegistrationFailure(binding, err, slot));
+
+            bool TryRegister(uint mods, uint vk, HotkeyBindingDto binding, HotkeyDispatchKind kind, HotkeyRegistrationSlot slot)
             {
-                var mods = (uint)binding.Modifiers & 0x000F;
                 var id = _nextId++;
-                if (!RegisterHotKey(_hwnd, id, mods, binding.VirtualKey))
+                if (!RegisterHotKey(_hwnd, id, mods & 0x000F, vk))
                 {
                     var err = Marshal.GetLastWin32Error();
                     Trace.WriteLine(
-                        $"[GlobalHotkeyManager] RegisterHotKey 失败：Action={binding.Action}, Modifiers=0x{(uint)binding.Modifiers:X}, Vk=0x{binding.VirtualKey:X2}, Id={id}, Win32={err}");
-                    failures.Add(new HotkeyRegistrationFailure(binding, err));
+                        $"[GlobalHotkeyManager] RegisterHotKey 失败：Action={binding.Action}, Kind={kind}, Modifiers=0x{mods:X}, Vk=0x{vk:X2}, Id={id}, Win32={err}");
+                    StageFailure(binding, err, slot);
+                    return false;
+                }
+
+                staged.Add(new KeyValuePair<int, HotkeyRegistrationEntry>(id, new HotkeyRegistrationEntry(binding, kind)));
+                return true;
+            }
+
+            foreach (var binding in bindings.Where(HotkeyBindingHelpers.IsRegisterable))
+            {
+                var fgMods = (uint)binding.Modifiers & 0x000F;
+                if (HotkeyBindingHelpers.UsesSplitForegroundBackgroundRegistration(binding)
+                    && HotkeyBindingHelpers.IsBackgroundRegisterable(binding))
+                {
+                    var bgMods = (uint)binding.BackgroundModifiers!.Value & 0x000F;
+                    var bgVk = binding.BackgroundVirtualKey!.Value;
+                    _ = TryRegister(fgMods, binding.VirtualKey, binding, HotkeyDispatchKind.ForegroundOnly, HotkeyRegistrationSlot.Foreground)
+                        && TryRegister(bgMods, bgVk, binding, HotkeyDispatchKind.BackgroundOnly, HotkeyRegistrationSlot.Background);
                 }
                 else
                 {
-                    _idToBinding[id] = binding;
+                    _ = TryRegister(fgMods, binding.VirtualKey, binding, HotkeyDispatchKind.Unified, HotkeyRegistrationSlot.Foreground);
                 }
             }
 
-            if (failures.Count == 0)
-                return HotkeyApplyResult.Success;
-
-            // 回滚：注销刚刚成功注册的热键
-            foreach (var id in _idToBinding.Keys.ToList())
-                _ = UnregisterHotKey(_hwnd, id);
-            _idToBinding.Clear();
-            _nextId = 1;
-
-            // 恢复备份
-            foreach (var binding in backupPairs)
+            if (failures.Count > 0)
             {
-                var mods = (uint)binding.Modifiers & 0x000F;
-                var id = _nextId++;
-                if (!RegisterHotKey(_hwnd, id, mods, binding.VirtualKey))
-                    break;
+                foreach (var id in staged.Select(p => p.Key))
+                    _ = UnregisterHotKey(_hwnd, id);
+                staged.Clear();
+                _nextId = 1;
 
-                _idToBinding[id] = binding;
+                foreach (var entry in backupPairs)
+                {
+                    var binding = entry.Binding;
+                    uint mods;
+                    uint vk;
+                    switch (entry.DispatchKind)
+                    {
+                        case HotkeyDispatchKind.BackgroundOnly:
+                            mods = (uint)binding.BackgroundModifiers!.Value & 0x000F;
+                            vk = binding.BackgroundVirtualKey!.Value;
+                            break;
+                        default:
+                            mods = (uint)binding.Modifiers & 0x000F;
+                            vk = binding.VirtualKey;
+                            break;
+                    }
+
+                    var id = _nextId++;
+                    if (!RegisterHotKey(_hwnd, id, mods & 0x000F, vk))
+                        break;
+
+                    _idToEntry[id] = entry;
+                }
+
+                return HotkeyApplyResult.Failed(failures);
             }
 
-            return HotkeyApplyResult.Failed(failures);
+            foreach (var pair in staged)
+                _idToEntry[pair.Key] = pair.Value;
+
+            return HotkeyApplyResult.Success;
         }
     }
 
@@ -124,12 +171,10 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
     {
         if (_hwnd != 0)
         {
-            foreach (var kv in _idToBinding.Keys.ToList())
-            {
+            foreach (var kv in _idToEntry.Keys.ToList())
                 _ = UnregisterHotKey(_hwnd, kv);
-            }
 
-            _idToBinding.Clear();
+            _idToEntry.Clear();
             _ = RemoveWindowSubclass(_hwnd, SubclassDelegate, SubclassId);
             _hwnd = 0;
         }
@@ -145,13 +190,36 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
         if (uMsg == WmHotkey)
         {
             var id = (int)wParam;
-            if (_idToBinding.TryGetValue(id, out var binding))
+            if (_idToEntry.TryGetValue(id, out var entry))
             {
-                if (!HotkeyBindingHelpers.GetEffectiveAllowBackground(binding))
+                var binding = entry.Binding;
+                switch (entry.DispatchKind)
                 {
-                    var fg = GetForegroundWindow();
-                    if (fg == 0 || (fg != hWnd && !IsChild(hWnd, fg)))
-                        return DefSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData);
+                    case HotkeyDispatchKind.Unified:
+                        if (!HotkeyBindingHelpers.GetEffectiveAllowBackground(binding))
+                        {
+                            var fg = GetForegroundWindow();
+                            if (fg == 0 || (fg != hWnd && !IsChild(hWnd, fg)))
+                                return DefSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData);
+                        }
+
+                        break;
+
+                    case HotkeyDispatchKind.ForegroundOnly:
+                    {
+                        var fg = GetForegroundWindow();
+                        if (fg == 0 || (fg != hWnd && !IsChild(hWnd, fg)))
+                            return DefSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData);
+                        break;
+                    }
+
+                    case HotkeyDispatchKind.BackgroundOnly:
+                    {
+                        var fg = GetForegroundWindow();
+                        if (fg != 0 && (fg == hWnd || IsChild(hWnd, fg)))
+                            return DefSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData);
+                        break;
+                    }
                 }
 
                 HotkeyInvoked?.Invoke(this, new HotkeyInvokedEventArgs(binding));

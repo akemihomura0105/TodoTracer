@@ -1,8 +1,8 @@
-namespace TodoTracer.App;
+namespace TodoTracer.Core;
 
-internal static class HotkeyWin32Error
+public static class HotkeyWin32Error
 {
-    internal static string Describe(int code) => code switch
+    public static string Describe(int code) => code switch
     {
         1409 => "该组合键可能已被其他程序占用（热键重复注册）。",
         1419 => "系统拒绝此次热键注册。",

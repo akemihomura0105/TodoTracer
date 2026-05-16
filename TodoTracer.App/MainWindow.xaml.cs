@@ -262,9 +262,7 @@ public sealed partial class MainWindow : Window
         if (result.Ok)
             return;
 
-        var lines = result.Failures.Select(f =>
-            $"• {HotkeyLocalization.ActionDisplayName(f.Binding.Action)}：" +
-            $"{HotkeyFormatter.Format(f.Binding.Modifiers, f.Binding.VirtualKey)} — {HotkeyWin32Error.Describe(f.Win32ErrorCode)}");
+        var lines = result.Failures.Select(HotkeyFormatter.FormatRegistrationFailureLine);
 
         AppNotificationToast.Show(
             "TodoTracer",
@@ -311,6 +309,7 @@ public sealed partial class MainWindow : Window
 
             case HotkeyAction.TimerPreviousTodo:
             {
+                // 候选顺序与「选择要计时的待办」一致（GetTimerCandidatesAsync）；在列表中上移一项，已在首项则循环到末项。
                 await OnTimerCandidateChordStepAsync(-1);
                 break;
             }

@@ -59,7 +59,7 @@ public sealed partial class InboxPage : Page, IQuickAddFocusTarget
 
     private async void OnQuickAddSubmit(object sender, QuickAddSubmittedEventArgs e)
     {
-        IReadOnlyList<Guid>? tagIds = e.OptionalTagId is { } id ? [id] : null;
+        IReadOnlyList<Guid>? tagIds = e.OptionalTagIds is { Count: > 0 } ids ? ids : null;
         _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
     }

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TodoTracer.Core.Dtos;
@@ -31,6 +30,11 @@ public sealed partial class StatisticsPage : Page
     private void OnStatsViewModeChanged(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
         if (sender is not RadioButton { IsChecked: true })
+            return;
+
+        // RadioButton.Checked 可能在 InitializeComponent 解析过程中同步触发；
+        // 此时位于其它行的 StatsList/PieRoot 可能尚未连接，提前访问会 NRE。
+        if (StatsList is null || PieRoot is null)
             return;
 
         var pie = ReferenceEquals(sender, ViewPieRadio);
@@ -74,6 +78,8 @@ public sealed partial class StatisticsPage : Page
 
     private void RefreshPieVisual()
     {
+        if (PieRoot is null || PieCanvas is null)
+            return;
         if (PieRoot.Visibility != Microsoft.UI.Xaml.Visibility.Visible)
             return;
         StatisticsPieChartHelper.Render(PieCanvas, _pieSlices);

@@ -9,6 +9,23 @@
     mc:Ignorable="d">
 
     <Grid PreviewKeyDown="OnRootShellPreviewKeyDown">
+        <!--
+            PaneToggleButtonStyle 在 NavigationView 根标签上解析；样式若只放在 NavigationView.Resources 内，
+            WinUI 在此阶段尚不可用，会报「找不到 Resource Key」（见 XamlParseException）。
+            必须放在祖先字典中（此处为根 Grid）。
+        -->
+        <Grid.Resources>
+            <!--
+                侧栏「汉堡」：BasedOn PaneToggleButtonStyle（WinUI generic）。去掉 Tab 停留以便 QuickAdd 与标签 Combo 闭环。
+            -->
+            <Style
+                x:Key="TodoTracerNavigationPaneToggleWithoutTabStopStyle"
+                BasedOn="{StaticResource PaneToggleButtonStyle}"
+                TargetType="Button">
+                <Setter Property="IsTabStop" Value="False" />
+            </Style>
+        </Grid.Resources>
+
         <NavigationView
             x:Name="RootNavigation"
             Background="{StaticResource AppChromeBrush}"
@@ -17,6 +34,7 @@
             IsTitleBarAutoPaddingEnabled="True"
             OpenPaneLength="300"
             PaneDisplayMode="Left"
+            PaneToggleButtonStyle="{StaticResource TodoTracerNavigationPaneToggleWithoutTabStopStyle}"
             SelectionChanged="OnRootNavigationSelectionChanged">
         <NavigationView.Resources>
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#252528" />

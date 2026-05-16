@@ -83,8 +83,14 @@ public sealed partial class SmartListPage : Page, IQuickAddFocusTarget
         if (_quickAddTagIds.Count == 0)
             return;
         var tagIds = _quickAddTagIds.ToList();
-        if (e.OptionalTagId is { } opt && !tagIds.Contains(opt))
-            tagIds.Add(opt);
+        if (e.OptionalTagIds is { Count: > 0 } extras)
+        {
+            foreach (var id in extras)
+            {
+                if (!tagIds.Contains(id))
+                    tagIds.Add(id);
+            }
+        }
         _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
     }

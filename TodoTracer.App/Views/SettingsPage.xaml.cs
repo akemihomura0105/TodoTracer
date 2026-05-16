@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,12 +21,16 @@ namespace TodoTracer.App.Views;
 
 public sealed partial class SettingsPage : Page
 {
-    private HotkeyAction? _recordingAction;
+    private (HotkeyAction Action, bool IsBackground)? _recordingSlot;
     private readonly Dictionary<HotkeyAction, HotkeyUiRow> _hotkeyRows = new();
     private readonly Dictionary<HotkeyAction, ComboBox> _bookmarkCombos = new();
     private bool _suppressBookmarkSync;
     private bool _suppressBackgroundToggle;
+    private bool _suppressAutosave;
     private IReadOnlyList<BookmarkTodoPick> _bookmarkPickItems = Array.Empty<BookmarkTodoPick>();
+
+    private readonly SemaphoreSlim _persistDebounceLock = new(1, 1);
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _persistDebounceTimer;
 
     public SettingsPage()
     {
@@ -33,24 +38,47 @@ public sealed partial class SettingsPage : Page
         /* tunnel + handledEventsToo：焦点在 ScrollViewer/按钮等子控件时仍能录制，且与 RegisterHotKey 的 VK 对齐 */
         AddHandler(UIElement.PreviewKeyDownEvent, (KeyEventHandler)OnPagePreviewKeyDown, true);
         Loaded += (_, _) => _ = LoadAsync();
+        Unloaded += OnUnloaded;
+
+        TodayEnabled.Toggled += (_, _) => SchedulePersistSettings();
+        TodayTime.TimeChanged += (_, _) => SchedulePersistSettings();
+        AutoStartSwitch.Toggled += (_, _) => SchedulePersistSettings();
+        AllowCompletedSwitch.Toggled += (_, _) => SchedulePersistSettings();
+        TodayName.TextChanged += (_, _) => SchedulePersistSettings();
+        InboxName.TextChanged += (_, _) => SchedulePersistSettings();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        Unloaded -= OnUnloaded;
+        _persistDebounceTimer?.Stop();
+        _ = FlushPersistAsync();
     }
 
     private static IAppSettingsService SettingsSvc => App.CurrentHost.GetRequiredService<IAppSettingsService>();
 
     private async Task LoadAsync()
     {
-        var s = await SettingsSvc.GetAsync();
-        TodayEnabled.IsOn = s.TodayRefreshEnabled;
-        TodayTime.Time = s.TodayRefreshTime.ToTimeSpan();
-        AutoStartSwitch.IsOn = s.AutoStartTimerOnSwitch;
-        AllowCompletedSwitch.IsOn = s.AllowTimerOnCompletedTodos;
+        _suppressAutosave = true;
+        try
+        {
+            var s = await SettingsSvc.GetAsync();
+            TodayEnabled.IsOn = s.TodayRefreshEnabled;
+            TodayTime.Time = s.TodayRefreshTime.ToTimeSpan();
+            AutoStartSwitch.IsOn = s.AutoStartTimerOnSwitch;
+            AllowCompletedSwitch.IsOn = s.AllowTimerOnCompletedTodos;
 
-        TodayName.Text = s.TodayDisplayName;
-        InboxName.Text = s.InboxDisplayName;
+            TodayName.Text = s.TodayDisplayName;
+            InboxName.Text = s.InboxDisplayName;
 
-        await LoadBookmarkPickListAsync();
-        await AppendMissingBookmarkTargetsFromSettingsAsync(s);
-        RebuildHotkeyUi(s);
+            await LoadBookmarkPickListAsync();
+            await AppendMissingBookmarkTargetsFromSettingsAsync(s);
+            RebuildHotkeyUi(s);
+        }
+        finally
+        {
+            _suppressAutosave = false;
+        }
     }
 
     private async Task AppendMissingBookmarkTargetsFromSettingsAsync(AppSettings s)
@@ -137,16 +165,14 @@ public sealed partial class SettingsPage : Page
             _ = map.TryGetValue(action, out var binding);
 
             var isBookmark = HotkeyActions.IsTimerBookmark(action);
-            var grid = new Grid { ColumnSpacing = 8, MinHeight = 40 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+            var grid = new Grid { ColumnSpacing = 10, MinHeight = 40 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168) });
             grid.ColumnDefinitions.Add(new ColumnDefinition
             {
                 Width = isBookmark ? new GridLength(1, GridUnitType.Star) : new GridLength(0)
             });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
 
             var title = new TextBlock
             {
@@ -171,13 +197,51 @@ public sealed partial class SettingsPage : Page
                 if (_suppressBookmarkSync || !isBookmark)
                     return;
                 ApplyBookmarkPickFromCombo(action);
+                SchedulePersistSettings();
             };
 
             if (isBookmark)
                 _bookmarkCombos[action] = bookmarkCombo;
 
-            var box = new TextBox { IsReadOnly = true, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(box, 2);
+            var shortcutStack = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+
+            var fgRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            fgRow.Children.Add(new TextBlock
+            {
+                Text = "前台",
+                Width = 36,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = 0.9
+            });
+            var fgBox = new TextBox { IsReadOnly = true, MinWidth = 140, VerticalAlignment = VerticalAlignment.Center };
+            var recordFgBtn = new Button { Content = "录制" };
+            recordFgBtn.Click += (_, _) => StartRecording(action, isBackground: false);
+            var clearFgBtn = new Button { Content = "清除" };
+            clearFgBtn.Click += (_, _) => ClearForegroundSlot(action);
+            fgRow.Children.Add(fgBox);
+            fgRow.Children.Add(recordFgBtn);
+            fgRow.Children.Add(clearFgBtn);
+
+            var bgRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            bgRow.Children.Add(new TextBlock
+            {
+                Text = "后台",
+                Width = 36,
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = 0.9
+            });
+            var bgBox = new TextBox { IsReadOnly = true, MinWidth = 140, VerticalAlignment = VerticalAlignment.Center };
+            var recordBgBtn = new Button { Content = "录制" };
+            recordBgBtn.Click += (_, _) => StartRecording(action, isBackground: true);
+            var clearBgBtn = new Button { Content = "清除" };
+            clearBgBtn.Click += (_, _) => ClearBackgroundSlot(action);
+            bgRow.Children.Add(bgBox);
+            bgRow.Children.Add(recordBgBtn);
+            bgRow.Children.Add(clearBgBtn);
+
+            shortcutStack.Children.Add(fgRow);
+            shortcutStack.Children.Add(bgRow);
+            Grid.SetColumn(shortcutStack, 2);
 
             var bgToggle = new ToggleSwitch
             {
@@ -186,30 +250,24 @@ public sealed partial class SettingsPage : Page
             };
             ToolTipService.SetToolTip(
                 bgToggle,
-                "开启后，即使 TodoTracer 在后台也会响应此快捷键；关闭则仅当本应用处于前台（含其控件获得焦点）时触发。");
+                "开启后允许在后台使用快捷键：可只录前台组合（后台同键）、或再录「后台」专用组合（应用未聚焦时使用）。");
             Grid.SetColumn(bgToggle, 3);
             bgToggle.Toggled += (_, _) => OnAllowBackgroundToggled(action, bgToggle);
 
-            var recordBtn = new Button { Content = "录制" };
-            Grid.SetColumn(recordBtn, 4);
-            recordBtn.Click += (_, _) => StartRecording(action);
-
-            var clearBtn = new Button { Content = "清除" };
-            Grid.SetColumn(clearBtn, 5);
-            clearBtn.Click += (_, _) => ClearRow(action);
-
             grid.Children.Add(title);
             grid.Children.Add(bookmarkCombo);
-            grid.Children.Add(box);
+            grid.Children.Add(shortcutStack);
             grid.Children.Add(bgToggle);
-            grid.Children.Add(recordBtn);
-            grid.Children.Add(clearBtn);
 
             HotkeysPanel.Children.Add(grid);
             _hotkeyRows[action] = new HotkeyUiRow
             {
-                DisplayBox = box,
+                ForegroundDisplayBox = fgBox,
+                BackgroundDisplayBox = bgBox,
                 AllowBackgroundToggle = bgToggle,
+                BackgroundHintRow = bgRow,
+                BackgroundRecordButton = recordBgBtn,
+                BackgroundClearButton = clearBgBtn,
                 Binding = binding
             };
             UpdateHotkeyDisplay(action);
@@ -235,7 +293,9 @@ public sealed partial class SettingsPage : Page
         var vk = prev?.VirtualKey ?? 0;
         var quick = prev?.QuickCreateProfileId;
         var allowBg = prev?.AllowBackground;
-        row.Binding = new HotkeyBindingDto(id, action, mods, vk, quick, todoId, allowBg);
+        var bgMods = prev?.BackgroundModifiers;
+        var bgVk = prev?.BackgroundVirtualKey;
+        row.Binding = new HotkeyBindingDto(id, action, mods, vk, quick, todoId, allowBg, bgMods, bgVk);
     }
 
     private void SyncBookmarkComboFromBinding(HotkeyAction action)
@@ -269,31 +329,81 @@ public sealed partial class SettingsPage : Page
 
     private sealed record BookmarkTodoPick(Guid? Id, string Title);
 
-    private void StartRecording(HotkeyAction action)
+    private void StartRecording(HotkeyAction action, bool isBackground)
     {
-        _recordingAction = action;
+        if (isBackground)
+        {
+            if (!_hotkeyRows.TryGetValue(action, out var r) || r.Binding is not { } pb
+                                                          || !HotkeyBindingHelpers.IsRegisterable(pb))
+            {
+                HotkeyRecordInfo.Severity = InfoBarSeverity.Warning;
+                HotkeyRecordInfo.Title = "提示";
+                HotkeyRecordInfo.Message = "请先为该项录制「前台」快捷键，再录制后台专用组合。";
+                HotkeyRecordInfo.IsOpen = true;
+                return;
+            }
+
+            if (!HotkeyBindingHelpers.GetEffectiveAllowBackground(pb))
+            {
+                HotkeyRecordInfo.Severity = InfoBarSeverity.Warning;
+                HotkeyRecordInfo.Title = "提示";
+                HotkeyRecordInfo.Message = "请先开启「后台触发」，再录制后台组合。";
+                HotkeyRecordInfo.IsOpen = true;
+                return;
+            }
+        }
+
+        _recordingSlot = (action, isBackground);
         HotkeyRecordInfo.Severity = InfoBarSeverity.Informational;
         HotkeyRecordInfo.Title = "录制中";
+        var place = isBackground ? "后台" : "前台";
         HotkeyRecordInfo.Message =
-            $"请按下组合键为「{HotkeyLocalization.ActionDisplayName(action)}」录制（Esc 取消；需含 Ctrl / Shift / Alt / Win 之一）。";
+            $"请按下「{place}」组合键为「{HotkeyLocalization.ActionDisplayName(action)}」录制（Esc 取消；需含 Ctrl / Shift / Alt / Win 之一）。";
         HotkeyRecordInfo.IsOpen = true;
         _ = Focus(FocusState.Programmatic);
     }
 
-    private void ClearRow(HotkeyAction action)
+    private void ClearForegroundSlot(HotkeyAction action)
     {
         _hotkeyRows[action].Binding = null;
         UpdateHotkeyDisplay(action);
         if (HotkeyActions.IsTimerBookmark(action))
             SyncBookmarkComboFromBinding(action);
+        SchedulePersistSettings();
+    }
+
+    private void ClearBackgroundSlot(HotkeyAction action)
+    {
+        if (!_hotkeyRows.TryGetValue(action, out var row) || row.Binding is not { } b)
+            return;
+
+        row.Binding = b with { BackgroundModifiers = null, BackgroundVirtualKey = null };
+        UpdateHotkeyDisplay(action);
+        SchedulePersistSettings();
     }
 
     private void UpdateHotkeyDisplay(HotkeyAction action)
     {
         var row = _hotkeyRows[action];
-        row.DisplayBox.Text = row.Binding is { } b && HotkeyBindingHelpers.IsRegisterable(b)
-            ? HotkeyFormatter.Format(b.Modifiers, b.VirtualKey)
+        var b = row.Binding;
+        row.ForegroundDisplayBox.Text = b is { } b0 && HotkeyBindingHelpers.IsRegisterable(b0)
+            ? HotkeyFormatter.Format(b0.Modifiers, b0.VirtualKey)
             : "（未设置）";
+
+        var allow = b is not null && HotkeyBindingHelpers.GetEffectiveAllowBackground(b);
+        var subrowEnabled = b is not null && allow;
+        row.BackgroundHintRow.Opacity = subrowEnabled ? 1 : 0.45;
+        row.BackgroundRecordButton.IsEnabled = subrowEnabled;
+        row.BackgroundClearButton.IsEnabled = subrowEnabled;
+
+        if (b is null || !allow)
+            row.BackgroundDisplayBox.Text = "—";
+        else if (HotkeyBindingHelpers.HasDistinctBackgroundHotkey(b))
+            row.BackgroundDisplayBox.Text =
+                HotkeyFormatter.Format(b.BackgroundModifiers!.Value, b.BackgroundVirtualKey!.Value);
+        else
+            row.BackgroundDisplayBox.Text = "（与前台相同）";
+
         SyncAllowBackgroundToggle(action);
     }
 
@@ -332,16 +442,18 @@ public sealed partial class SettingsPage : Page
             return;
 
         row.Binding = b with { AllowBackground = toggle.IsOn };
+        UpdateHotkeyDisplay(action);
+        SchedulePersistSettings();
     }
 
     private void OnPagePreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_recordingAction is not HotkeyAction action)
+        if (_recordingSlot is not { Action: var action, IsBackground: var isBackground })
             return;
 
         if (e.Key == VirtualKey.Escape)
         {
-            _recordingAction = null;
+            _recordingSlot = null;
             HotkeyRecordInfo.IsOpen = false;
             e.Handled = true;
             return;
@@ -368,29 +480,95 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        var row = _hotkeyRows[action];
-        var prevId = row.Binding?.Id ?? Guid.NewGuid();
+        if (!_hotkeyRows.TryGetValue(action, out var row))
+            return;
+
+        if (isBackground && row.Binding is { } rb && !HotkeyBindingHelpers.GetEffectiveAllowBackground(rb))
+        {
+            HotkeyRecordInfo.Severity = InfoBarSeverity.Warning;
+            HotkeyRecordInfo.Title = "提示";
+            HotkeyRecordInfo.Message = "请先开启「后台触发」再录制后台组合。";
+            HotkeyRecordInfo.IsOpen = true;
+            e.Handled = true;
+            return;
+        }
+
         var prev = row.Binding;
+        var prevId = prev?.Id ?? Guid.NewGuid();
         var quick = prev?.QuickCreateProfileId;
         var targetTodo = HotkeyActions.IsTimerBookmark(action) ? prev?.TargetTodoId : null;
         var allowBg = prev?.AllowBackground;
-        row.Binding = new HotkeyBindingDto(
-            prevId,
-            action,
-            mods,
-            HotkeyRecordingWinUiVirtualKey.ToRegisterVirtualKey(e.Key),
-            quick,
-            targetTodo,
-            allowBg);
+        var vk = HotkeyRecordingWinUiVirtualKey.ToRegisterVirtualKey(e.Key);
+
+        if (!isBackground)
+        {
+            var bgM = prev?.BackgroundModifiers;
+            var bgV = prev?.BackgroundVirtualKey;
+            row.Binding = new HotkeyBindingDto(prevId, action, mods, vk, quick, targetTodo, allowBg, bgM, bgV);
+        }
+        else
+        {
+            if (prev is null || !HotkeyBindingHelpers.IsRegisterable(prev))
+            {
+                HotkeyRecordInfo.Severity = InfoBarSeverity.Warning;
+                HotkeyRecordInfo.Title = "提示";
+                HotkeyRecordInfo.Message = "请先录制前台快捷键。";
+                HotkeyRecordInfo.IsOpen = true;
+                e.Handled = true;
+                return;
+            }
+
+            row.Binding = prev with
+                { BackgroundModifiers = mods, BackgroundVirtualKey = vk, AllowBackground = true };
+        }
+
         UpdateHotkeyDisplay(action);
 
-        _recordingAction = null;
+        _recordingSlot = null;
         HotkeyRecordInfo.IsOpen = false;
         e.Handled = true;
+        SchedulePersistSettings();
     }
 
-    private async void OnSave(object sender, RoutedEventArgs e)
+    private void SchedulePersistSettings()
     {
+        if (_suppressAutosave)
+            return;
+
+        var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _persistDebounceTimer ??= dq.CreateTimer();
+        _persistDebounceTimer.Interval = TimeSpan.FromMilliseconds(450);
+        _persistDebounceTimer.IsRepeating = false;
+        _persistDebounceTimer.Tick -= OnPersistDebounceTick;
+        _persistDebounceTimer.Tick += OnPersistDebounceTick;
+        _persistDebounceTimer.Stop();
+        _persistDebounceTimer.Start();
+    }
+
+    private void OnPersistDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        _ = FlushPersistAsync();
+    }
+
+    private async Task FlushPersistAsync()
+    {
+        await _persistDebounceLock.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            await TryPersistSettingsCoreAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _ = _persistDebounceLock.Release();
+        }
+    }
+
+    private async Task TryPersistSettingsCoreAsync()
+    {
+        if (_suppressAutosave)
+            return;
+
         var existing = await SettingsSvc.GetAsync();
 
         var hotkeyList = _hotkeyRows.Values
@@ -430,13 +608,11 @@ public sealed partial class SettingsPage : Page
         {
             var msg = string.Join(
                 Environment.NewLine,
-                applyResult.Failures.Select(f =>
-                    $"• {HotkeyLocalization.ActionDisplayName(f.Binding.Action)}：" +
-                    $"{HotkeyFormatter.Format(f.Binding.Modifiers, f.Binding.VirtualKey)} — {HotkeyWin32Error.Describe(f.Win32ErrorCode)}"));
+                applyResult.Failures.Select(HotkeyFormatter.FormatRegistrationFailureLine));
 
             await ShowMessageAsync(
                 "无法注册快捷键",
-                "下列组合无法被系统接受（可能是与其他软件冲突）。当前仍保留修改前的快捷键配置：" + Environment.NewLine + Environment.NewLine + msg);
+                "下列组合无法被系统接受（可能是与其他软件冲突）。已保留修改前的已注册快捷键：" + Environment.NewLine + Environment.NewLine + msg);
 
             return;
         }
@@ -457,8 +633,6 @@ public sealed partial class SettingsPage : Page
         await ApplyReservedDisplayNamesAsync(existing);
 
         await mw.RefreshHotkeysFromSettingsAsync();
-
-        await ShowMessageAsync("已保存", "设置已写入本地数据库；全局快捷键已生效。");
     }
 
     private async Task ShowMessageAsync(string title, string content)
@@ -486,8 +660,12 @@ public sealed partial class SettingsPage : Page
 
     private sealed class HotkeyUiRow
     {
-        public required TextBox DisplayBox { get; init; }
+        public required TextBox ForegroundDisplayBox { get; init; }
+        public required TextBox BackgroundDisplayBox { get; init; }
         public required ToggleSwitch AllowBackgroundToggle { get; init; }
+        public required StackPanel BackgroundHintRow { get; init; }
+        public required Button BackgroundRecordButton { get; init; }
+        public required Button BackgroundClearButton { get; init; }
         public HotkeyBindingDto? Binding { get; set; }
     }
 }

@@ -78,8 +78,14 @@ public sealed partial class TagBoardPage : Page, IQuickAddFocusTarget
     private async void OnQuickAddSubmit(object sender, QuickAddSubmittedEventArgs e)
     {
         var tagIds = new List<Guid> { _tagId };
-        if (e.OptionalTagId is { } opt && opt != _tagId)
-            tagIds.Add(opt);
+        if (e.OptionalTagIds is { Count: > 0 } extras)
+        {
+            foreach (var id in extras)
+            {
+                if (id != _tagId && !tagIds.Contains(id))
+                    tagIds.Add(id);
+            }
+        }
         _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
     }

@@ -2,7 +2,16 @@ using TodoTracer.Core.Settings;
 
 namespace TodoTracer.Core.Services;
 
-public sealed record HotkeyRegistrationFailure(HotkeyBindingDto Binding, int Win32ErrorCode);
+public enum HotkeyRegistrationSlot
+{
+    Foreground,
+    Background
+}
+
+public sealed record HotkeyRegistrationFailure(
+    HotkeyBindingDto Binding,
+    int Win32ErrorCode,
+    HotkeyRegistrationSlot Slot = HotkeyRegistrationSlot.Foreground);
 
 public sealed class HotkeyApplyResult
 {

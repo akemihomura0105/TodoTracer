@@ -12,6 +12,13 @@
         <StackPanel Padding="20" Spacing="14" MaxWidth="720">
             <TextBlock FontSize="28" FontWeight="SemiBold" Text="设置" />
 
+            <InfoBar
+                Severity="Informational"
+                IsOpen="True"
+                IsClosable="False"
+                Title="自动保存"
+                Message="修改后会短暂延迟写入本地数据库并立即应用（含全局快捷键）。无需手动点保存。" />
+
             <TextBlock Text="今日刷新" Style="{StaticResource SubtitleTextBlockStyle}" />
             <ToggleSwitch x:Name="TodayEnabled" OnContent="启用" OffContent="关闭" />
             <TimePicker x:Name="TodayTime" Header="触发时间（本地）" />
@@ -27,6 +34,10 @@
 
             <TextBlock Text="全局快捷键" Style="{StaticResource SubtitleTextBlockStyle}" />
             <TextBlock
+                Text="计时切换类动作可在「前台」与「后台」录制不同组合（需开启「后台触发」）：前台为主窗口获得焦点时使用，后台为其它窗口时使用。未单独设置后台组合时，前后台沿用同一按键。"
+                TextWrapping="Wrap"
+                Opacity="0.85" />
+            <TextBlock
                 Text="「计时书签 1～5」可先选择目标待办再点「录制」绑定快捷键；按下后不打开主窗口，仅显示系统通知（若系统禁用通知则可能看不到提示）。"
                 TextWrapping="Wrap"
                 Opacity="0.85" />
@@ -41,12 +52,6 @@
             <TextBlock Text="展示名（保留标签）" Style="{StaticResource SubtitleTextBlockStyle}" />
             <TextBox x:Name="TodayName" Header="今日标签展示名" />
             <TextBox x:Name="InboxName" Header="未完成（兜底）展示名" />
-
-            <Button
-                Click="OnSave"
-                Content="保存"
-                HorizontalAlignment="Left"
-                Style="{StaticResource PrimaryAction}" />
         </StackPanel>
     </ScrollViewer>
 </Page>

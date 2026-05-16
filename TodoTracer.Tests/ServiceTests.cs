@@ -506,4 +506,17 @@ public sealed class HotkeyConfigValidationTests
         var c = HotkeyConfigValidation.FindModifierKeyConflicts(list);
         Assert.Single(c);
     }
+
+    [Fact]
+    public void Detects_duplicate_between_foreground_slot_and_another_actions_background_slot()
+    {
+        var list = new List<HotkeyBindingDto>
+        {
+            new(Guid.NewGuid(), HotkeyAction.TimerNextTodo, HotkeyModifiers.Control, 0x09, null, null, true),
+            new(Guid.NewGuid(), HotkeyAction.TimerPreviousTodo, HotkeyModifiers.Control, 0x58, null, null, true,
+                HotkeyModifiers.Control, 0x09),
+        };
+        var c = HotkeyConfigValidation.FindModifierKeyConflicts(list);
+        Assert.Single(c);
+    }
 }

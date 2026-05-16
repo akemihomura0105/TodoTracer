@@ -68,8 +68,14 @@ public sealed partial class TodayPage : Page, IQuickAddFocusTarget
     {
         var todayId = await Tags.GetTodayTagIdAsync();
         var tagIds = new List<Guid> { todayId };
-        if (e.OptionalTagId is { } opt && opt != todayId)
-            tagIds.Add(opt);
+        if (e.OptionalTagIds is { Count: > 0 } extras)
+        {
+            foreach (var id in extras)
+            {
+                if (id != todayId && !tagIds.Contains(id))
+                    tagIds.Add(id);
+            }
+        }
         _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
     }
