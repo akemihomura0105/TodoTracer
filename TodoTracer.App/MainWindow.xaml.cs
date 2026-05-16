@@ -1,22 +1,44 @@
 using System;
+using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
+using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TodoTracer.App.Hosting;
+using TodoTracer.App.Services;
 using TodoTracer.App.Views;
 using TodoTracer.Core.Abstractions;
 using TodoTracer.Core;
 using TodoTracer.Core.Dtos;
 using TodoTracer.Core.Services;
 using TodoTracer.Core.Settings;
+using TodoTracer.Infrastructure.Windows;
+using Windows.Graphics;
 using WinRT.Interop;
 
 namespace TodoTracer.App;
 
 public sealed partial class MainWindow : Window
 {
+    /// <summary>
+    /// 首次在本机启动时写入；用于仅应用一次默认主窗口大小。
+    /// 说明：后续会话中 WinUI / 系统可能对窗口几何有心智模型（例如桌面应用的摆放）；
+    /// 本标记不会替代系统的窗口记忆行为，仅在从未写入过时把初始界面设为较大的默认尺寸。
+    /// </summary>
+    private static readonly string InitialMainWindowBoundsMarkerPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TodoTracer",
+        ".main_window_initial_size_v1");
+
+    private const int InitialMainWindowWidth = 1200;
+    private const int InitialMainWindowHeight = 1500;
+
     private const string NavTagIdPrefix = "tag:";
 
     private readonly AppHost _host;
@@ -26,6 +48,19 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _activeTimerUiTick;
     private QuickCreateWindow? _quickCreate;
     private nint _hwnd;
+
+    // Ctrl+Tab（及 Ctrl+Shift+Tab）计时候选：仅TeachingTip 内高亮预览，待 Ctrl 与 Tab 均物理释放后再提交 SwitchToTodo。
+    private const int VkControl = 0x11;
+    private const int VkTab = 0x09;
+    private const int VkEscape = 0x1B;
+
+    private readonly SemaphoreSlim _timerCandidateChordGate = new(1, 1);
+    private DispatcherQueueTimer? _timerCandidateChordPoll;
+    private bool _timerCandidateChordActive;
+    private IReadOnlyList<TimerCandidateDto> _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
+    private int _timerCandidateChordPreviewIndex;
+    /// <summary>与 <see cref="TimerCandidateSwitcherListView"/> 共享引用，避免每次 Tab 重置 ItemsSource 触发整列表项重建与过渡动画。</summary>
+    private readonly ObservableCollection<TimerCandidateDto> _timerCandidateSwitcherItems = [];
 
     public MainWindow(AppHost host)
     {
@@ -41,6 +76,8 @@ public sealed partial class MainWindow : Window
         {
             _activeTimer.StateChanged -= OnActiveTimerStateChanged;
             _activeTimerUiTick?.Stop();
+            StopTimerCandidateChordPoll();
+            _timerCandidateChordGate.Dispose();
 
             _host.GetRequiredService<ITodayRefreshScheduler>().Stop();
             if (_host.GetRequiredService<ITodayRefreshScheduler>() is IDisposable d1)
@@ -53,11 +90,93 @@ public sealed partial class MainWindow : Window
         Activated += OnActivated;
 
         RootNavigation.Loaded += OnRootNavigationLoaded;
+
+        TimerCandidateSwitcherTip.Closed += OnTimerCandidateSwitcherTipClosed;
+
+        TimerCandidateSwitcherListView.ItemsSource = _timerCandidateSwitcherItems;
+    }
+
+    private void ApplyTitleBarChrome()
+    {
+        try
+        {
+            TitleBarChrome.ApplyDark(this, TitleBarDragRegion);
+            SyncTitleBarDragRegionMargins();
+        }
+        catch
+        {
+            // AppWindow 在极端启动时序下可能暂不可用；忽略以免阻断主流程
+        }
+    }
+
+    /// <summary>
+    /// 将拖拽带限制在标题栏占位：左/右边距对齐系统报告的标题栏占位（避让窗控与侧栏）。
+    /// </summary>
+    private void SyncTitleBarDragRegionMargins()
+    {
+        try
+        {
+            var border = TitleBarDragRegion;
+            var xr = RootNavigation.XamlRoot;
+            if (border is null || xr is null)
+                return;
+
+            var scale = xr.RasterizationScale;
+            var tb = AppWindow.TitleBar;
+            var left = tb.LeftInset / scale;
+            var right = tb.RightInset / scale;
+            // 侧栏 PaneToggleButton 占位：Inset 常为 0 时仍避让约一列宽
+            const double paneToggleApproxDip = 48;
+            if (left < paneToggleApproxDip)
+                left = paneToggleApproxDip;
+
+            border.Margin = new Thickness(left, 0, right, 0);
+            border.Height = 32;
+        }
+        catch
+        {
+            // ignored
+        }
+    }
+
+    private void TryApplyInitialMainWindowBoundsIfNeeded()
+    {
+        if (File.Exists(InitialMainWindowBoundsMarkerPath))
+            return;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(InitialMainWindowBoundsMarkerPath)!);
+
+            var appWindow = AppWindow;
+            appWindow.Resize(new SizeInt32
+            {
+                Width = InitialMainWindowWidth,
+                Height = InitialMainWindowHeight
+            });
+
+            var area = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest);
+            var wa = area.WorkArea;
+            appWindow.Move(new PointInt32(
+                wa.X + Math.Max(0, (wa.Width - InitialMainWindowWidth) / 2),
+                wa.Y + Math.Max(0, (wa.Height - InitialMainWindowHeight) / 2)));
+
+            File.WriteAllText(InitialMainWindowBoundsMarkerPath, "1");
+        }
+        catch
+        {
+            // best-effort：不影响启动
+        }
     }
 
     private async void OnRootNavigationLoaded(object sender, RoutedEventArgs e)
     {
         RootNavigation.Loaded -= OnRootNavigationLoaded;
+
+        ApplyTitleBarChrome();
+
+        // 根 NavigationView Loaded 后 AppWindow 可用；首次启动写入默认主窗口大小（见标记文件）。
+        TryApplyInitialMainWindowBoundsIfNeeded();
 
         // 避免在 ctor 中过早设置 SelectedItem：首轮布局未完成时触发 Navigate 可能在部分 WinUI 版本导致 Microsoft.UI.Xaml 内 fast-fail。
         if (RootNavigation.MenuItems.Count > 0)
@@ -82,6 +201,9 @@ public sealed partial class MainWindow : Window
 
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+            CancelTimerCandidateChord(resetUi: true);
+
         if (_hwnd != 0)
             return;
 
@@ -142,6 +264,14 @@ public sealed partial class MainWindow : Window
                 break;
             }
 
+            case HotkeyAction.FocusQuickAdd:
+            {
+                activation.Activate(hwnd);
+                if (!TryFocusQuickAddOnCurrentPage())
+                    AppNotificationToast.Show("TodoTracer", "当前页面没有快速添加栏");
+                break;
+            }
+
             case HotkeyAction.TimerStartPause:
             {
                 var timer = _host.GetRequiredService<IActiveTimerService>();
@@ -149,26 +279,48 @@ public sealed partial class MainWindow : Window
                 break;
             }
 
-            case HotkeyAction.TimerStop:
-            {
-                var timer = _host.GetRequiredService<IActiveTimerService>();
-                await timer.StopAsync();
-                break;
-            }
-
             case HotkeyAction.TimerNextTodo:
             {
-                var timer = _host.GetRequiredService<IActiveTimerService>();
-                await timer.NextCandidateAsync();
+                await OnTimerCandidateChordStepAsync(1);
                 break;
             }
 
             case HotkeyAction.TimerPreviousTodo:
             {
-                var timer = _host.GetRequiredService<IActiveTimerService>();
-                await timer.PreviousCandidateAsync();
+                await OnTimerCandidateChordStepAsync(-1);
                 break;
             }
+
+            default:
+            {
+                if (HotkeyActions.IsTimerBookmark(e.Binding.Action))
+                    await HandleTimerBookmarkHotkeyAsync(e.Binding);
+                break;
+            }
+        }
+    }
+
+    private bool TryFocusQuickAddOnCurrentPage() =>
+        ContentFrame.Content is IQuickAddFocusTarget q && q.TryFocusQuickAdd();
+
+    private async Task HandleTimerBookmarkHotkeyAsync(HotkeyBindingDto binding)
+    {
+        if (binding.TargetTodoId is not { } todoId)
+        {
+            AppNotificationToast.Show("TodoTracer", "请先在设置中为该书签选择目标待办。");
+            return;
+        }
+
+        try
+        {
+            await _activeTimer.SwitchToTodoAsync(todoId);
+            // 未自动开始且无运行中段时，不会在 StateChanged 中形成开始/暂停/运行切换，仅在后台补充轻量提示。
+            if (!_activeTimer.Snapshot.IsRunning && !IsMainWindowOrChildForeground())
+                AppNotificationToast.Show("TodoTracer", "已切换（未自动开始计时）", "TodoTracer.ActiveTimer");
+        }
+        catch (Exception ex)
+        {
+            AppNotificationToast.Show("TodoTracer", ex.Message);
         }
     }
 
@@ -265,6 +417,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var commands = _host.GetRequiredService<ITodoCommandService>();
         foreach (var dto in tags
                      .Where(t => t.Kind == TagKind.Custom)
                      .OrderBy(t => t.DisplayName, StringComparer.CurrentCultureIgnoreCase))
@@ -275,11 +428,87 @@ public sealed partial class MainWindow : Window
                 Tag = $"{NavTagIdPrefix}{dto.Id:D}"
             };
             item.Icon = new SymbolIcon { Symbol = Symbol.Tag };
+
+            var deleteFlyoutItem = new MenuFlyoutItem { Text = "删除标签" };
+            var capturedTagId = dto.Id;
+            var capturedName = dto.DisplayName;
+            deleteFlyoutItem.Click += async (_, _) =>
+            {
+                await ConfirmAndDeleteCustomTagAsync(capturedTagId, capturedName, commands);
+            };
+            var flyout = new MenuFlyout();
+            flyout.Items.Add(deleteFlyoutItem);
+            item.ContextFlyout = flyout;
+
             RootNavigation.MenuItems.Insert(insertAt, item);
             insertAt++;
         }
 
         RestoreNavSelection(prevTag);
+    }
+
+    private async Task ConfirmAndDeleteCustomTagAsync(Guid tagId, string displayName, ITodoCommandService commands)
+    {
+        var dlg = new ContentDialog
+        {
+            Title = "删除标签",
+            Content =
+                $"确定要删除标签「{displayName}」吗？该操作不可撤销。\n\n仅包含此标签的智能列表将被一并删除；其余列表将移除对该标签的引用。仅剩该标签的待办将回到「未完成」。",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        try
+        {
+            var deletedLists = await commands.DeleteTagAsync(tagId);
+            NavigateAwayAfterTagDelete(tagId, deletedLists);
+            await RefreshNavigationTagsAsync();
+        }
+        catch (Exception ex)
+        {
+            _ = await new ContentDialog
+            {
+                Title = "无法删除标签",
+                Content = ex.Message,
+                CloseButtonText = "确定",
+                XamlRoot = Content.XamlRoot
+            }.ShowAsync();
+        }
+    }
+
+    /// <summary>
+    /// 删除标签后：若当前页为该标签看板或被移除的智能列表，则回到未完成。
+    /// </summary>
+    public void NavigateAwayAfterTagDelete(Guid deletedTagId, IReadOnlyList<Guid> deletedSmartListIds)
+    {
+        var leave = false;
+        if (ContentFrame.Content is TagBoardPage tbp && tbp.BoardTagId == deletedTagId)
+            leave = true;
+        else if (ContentFrame.Content is SmartListPage slp && deletedSmartListIds.Contains(slp.BoardSmartListId))
+            leave = true;
+
+        if (!leave)
+            return;
+
+        SelectInboxNavItem();
+        ContentFrame.Navigate(typeof(InboxPage));
+    }
+
+    private void SelectInboxNavItem()
+    {
+        foreach (var o in RootNavigation.MenuItems)
+        {
+            if (o is NavigationViewItem { Tag: string t } && t == "inbox")
+            {
+                RootNavigation.SelectedItem = o;
+                return;
+            }
+        }
     }
 
     private void RestoreNavSelection(string? prevTag)
@@ -350,11 +579,69 @@ public sealed partial class MainWindow : Window
     {
         if (!_dq.HasThreadAccess)
         {
-            _ = _dq.TryEnqueue(RefreshActiveTimerBar);
+            _ = _dq.TryEnqueue(() =>
+            {
+                RefreshActiveTimerBar();
+                TryShowBackgroundTimerNotification(e);
+            });
             return;
         }
 
         RefreshActiveTimerBar();
+        TryShowBackgroundTimerNotification(e);
+    }
+
+    /// <summary>
+    /// 与 <see cref="GlobalHotkeyManager"/> 一致：前台窗口为主窗体或其子窗口时视为应用在前台。
+    /// </summary>
+    private bool IsMainWindowOrChildForeground()
+    {
+        var hwnd = _hwnd != 0 ? _hwnd : WindowNative.GetWindowHandle(this);
+        if (hwnd == 0)
+            return false;
+
+        return WindowForegroundHelper.IsWindowOrChildForeground(hwnd);
+    }
+
+    private void TryShowBackgroundTimerNotification(TimerStateChangedEventArgs e)
+    {
+        if (e.UpdateKind != TimerStateUpdateKind.Normal)
+            return;
+
+        var prev = e.PreviousState;
+        var cur = e.State;
+
+        var started = !prev.IsRunning && cur.IsRunning;
+        var paused = prev.IsRunning && !cur.IsRunning;
+        var switchedRunningTodo = prev is { IsRunning: true, ActiveTodoId: var prevId }
+                                  && cur is { IsRunning: true, ActiveTodoId: var curId }
+                                  && prevId != curId;
+
+        if (!started && !paused && !switchedRunningTodo)
+            return;
+
+        if (IsMainWindowOrChildForeground())
+            return;
+
+        string todoTitle;
+        string body;
+        if (paused)
+        {
+            todoTitle = string.IsNullOrWhiteSpace(prev.ActiveTodoTitle) ? "未命名待办" : prev.ActiveTodoTitle!;
+            body = $"已暂停计时：{todoTitle}";
+        }
+        else if (started)
+        {
+            todoTitle = string.IsNullOrWhiteSpace(cur.ActiveTodoTitle) ? "未命名待办" : cur.ActiveTodoTitle!;
+            body = $"已开始计时：{todoTitle}";
+        }
+        else
+        {
+            todoTitle = string.IsNullOrWhiteSpace(cur.ActiveTodoTitle) ? "未命名待办" : cur.ActiveTodoTitle!;
+            body = $"已切换计时：{todoTitle}";
+        }
+
+        AppNotificationToast.Show("TodoTracer", body, "TodoTracer.ActiveTimer");
     }
 
     private void RefreshActiveTimerElapsedOnly()
@@ -383,6 +670,212 @@ public sealed partial class MainWindow : Window
 
         ActiveTimerToggleButton.Content = s.IsRunning ? "暂停" : "开始";
         ActiveTimerStopButton.IsEnabled = s.IsRunning;
+    }
+
+    private void OnTimerCandidateSwitcherTipClosed(TeachingTip sender, TeachingTipClosedEventArgs args)
+    {
+        if (_timerCandidateChordActive)
+        {
+            StopTimerCandidateChordPoll();
+            _timerCandidateChordActive = false;
+            _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
+        }
+    }
+
+    private static int FindTimerCandidateIndex(IReadOnlyList<TimerCandidateDto> list, Guid? activeTodoId)
+    {
+        if (activeTodoId is not { } id)
+            return 0;
+
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i].Id == id)
+                return i;
+        }
+
+        return 0;
+    }
+
+    private async Task OnTimerCandidateChordStepAsync(int delta)
+    {
+        await _timerCandidateChordGate.WaitAsync();
+        try
+        {
+            IReadOnlyList<TimerCandidateDto> list;
+            try
+            {
+                // 按住 Ctrl 连续 Tab：仅首次进入和弦查询候选列表，后续只切预览索引，避免列表与 ItemsSource 反复重建造成闪烁。
+                if (!_timerCandidateChordActive)
+                    list = await _activeTimer.GetTimerCandidatesAsync();
+                else
+                    list = _timerCandidateChordList;
+            }
+            catch
+            {
+                return;
+            }
+
+            if (list.Count == 0)
+                return;
+
+            _timerCandidateChordList = list;
+
+            if (!_timerCandidateChordActive)
+            {
+                _timerCandidateChordActive = true;
+                var baseIdx = FindTimerCandidateIndex(list, _activeTimer.Snapshot.ActiveTodoId);
+                _timerCandidateChordPreviewIndex = (baseIdx + delta + list.Count) % list.Count;
+            }
+            else
+                _timerCandidateChordPreviewIndex = (_timerCandidateChordPreviewIndex + delta + list.Count) % list.Count;
+
+            ApplyTimerCandidateChordSwitcherUi(list, _timerCandidateChordPreviewIndex);
+            EnsureTimerCandidateChordPollStarted();
+        }
+        finally
+        {
+            _timerCandidateChordGate.Release();
+        }
+    }
+
+    private void SyncTimerCandidateSwitcherItemsIfNeeded(IReadOnlyList<TimerCandidateDto> list)
+    {
+        if (list.Count == 0)
+            return;
+
+        if (_timerCandidateSwitcherItems.Count == list.Count)
+        {
+            var unchanged = true;
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (_timerCandidateSwitcherItems[i].Id != list[i].Id)
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+            if (unchanged)
+                return;
+        }
+
+        _timerCandidateSwitcherItems.Clear();
+        foreach (var item in list)
+            _timerCandidateSwitcherItems.Add(item);
+    }
+
+    private void ApplyTimerCandidateChordSwitcherUi(IReadOnlyList<TimerCandidateDto> list, int previewIndex)
+    {
+        SyncTimerCandidateSwitcherItemsIfNeeded(list);
+
+        if (previewIndex < 0 || previewIndex >= _timerCandidateSwitcherItems.Count)
+            return;
+
+        var preview = _timerCandidateSwitcherItems[previewIndex];
+        // 保持 TeachingTip.Title 与 XAML 一致；不在每次预览步改写标题，以免 Flyout 标题区宽度跳动。
+
+        TimerCandidateSwitcherListView.SelectedItem = preview;
+        TimerCandidateSwitcherListView.ScrollIntoView(preview);
+
+        if (!TimerCandidateSwitcherTip.IsOpen)
+            TimerCandidateSwitcherTip.IsOpen = true;
+    }
+
+    private void EnsureTimerCandidateChordPollStarted()
+    {
+        if (_timerCandidateChordPoll is not null)
+            return;
+
+        var t = _dq.CreateTimer();
+        _timerCandidateChordPoll = t;
+        t.Interval = TimeSpan.FromMilliseconds(50);
+        t.IsRepeating = true;
+        t.Tick += OnTimerCandidateChordPollTick;
+        t.Start();
+    }
+
+    private void StopTimerCandidateChordPoll()
+    {
+        if (_timerCandidateChordPoll is null)
+            return;
+
+        _timerCandidateChordPoll.Stop();
+        _timerCandidateChordPoll.Tick -= OnTimerCandidateChordPollTick;
+        _timerCandidateChordPoll = null;
+    }
+
+    private void OnTimerCandidateChordPollTick(DispatcherQueueTimer sender, object args)
+    {
+        if (!_timerCandidateChordActive)
+        {
+            StopTimerCandidateChordPoll();
+            return;
+        }
+
+        if (HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkEscape))
+        {
+            CancelTimerCandidateChord(resetUi: true);
+            return;
+        }
+
+        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkControl)
+            && !HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkTab))
+        {
+            StopTimerCandidateChordPoll();
+            _ = CommitTimerCandidateChordFromChordAsync();
+        }
+    }
+
+    private void CancelTimerCandidateChord(bool resetUi)
+    {
+        if (!_timerCandidateChordActive)
+        {
+            if (resetUi)
+                TimerCandidateSwitcherTip.IsOpen = false;
+            return;
+        }
+
+        StopTimerCandidateChordPoll();
+        _timerCandidateChordActive = false;
+        _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
+
+        if (resetUi)
+            TimerCandidateSwitcherTip.IsOpen = false;
+    }
+
+    private async Task CommitTimerCandidateChordFromChordAsync()
+    {
+        await _timerCandidateChordGate.WaitAsync();
+        try
+        {
+            if (!_timerCandidateChordActive || _timerCandidateChordList.Count == 0)
+                return;
+
+            StopTimerCandidateChordPoll();
+            _timerCandidateChordActive = false;
+
+            var list = _timerCandidateChordList;
+            var idx = Math.Clamp(_timerCandidateChordPreviewIndex, 0, list.Count - 1);
+            var id = list[idx].Id;
+            _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
+
+            TimerCandidateSwitcherTip.IsOpen = false;
+
+            if (id != _activeTimer.Snapshot.ActiveTodoId)
+            {
+                try
+                {
+                    await _activeTimer.SwitchToTodoAsync(id);
+                }
+                catch
+                {
+                    // best-effort
+                }
+            }
+        }
+        finally
+        {
+            _timerCandidateChordGate.Release();
+        }
     }
 
     private static string FormatElapsed(TimeSpan elapsed)
@@ -435,7 +928,7 @@ public sealed partial class MainWindow : Window
             _ = await new ContentDialog
             {
                 Title = "切换计时待办",
-                Content = "暂无候选待办。请在设置中检查计时候选模式，或向列表添加待办。",
+                Content = "暂无候选待办。请为待办添加「今日」标签，并确保未归档且未完成。",
                 CloseButtonText = "确定",
                 XamlRoot = Content.XamlRoot
             }.ShowAsync();
@@ -445,6 +938,7 @@ public sealed partial class MainWindow : Window
         var lv = new ListView
         {
             ItemsSource = list,
+            DisplayMemberPath = nameof(TimerCandidateDto.Title),
             SelectionMode = ListViewSelectionMode.Single,
             MinWidth = 320,
             MaxHeight = 420

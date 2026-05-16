@@ -18,15 +18,21 @@ public static class AppSettingsHotkeyResolver
         return Array.Empty<HotkeyBindingDto>();
     }
 
-    /// <summary>与历史 MainWindow 默认一致的组合（每次返回新 Guid）。</summary>
+    /// <summary>内置热键默认列表（每次返回新 Guid）。</summary>
     public static IReadOnlyList<HotkeyBindingDto> CreateBuiltinDefaults() =>
     [
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.ActivateMainWindow,
-            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x54, null),
+            HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x51, null, null, true),
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.QuickCreateTodo,
-            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x4E, null),
+            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x4E, null, null, true),
+        new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.FocusQuickAdd,
+            HotkeyModifiers.Control, 0x4E, null, null, false),
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerStartPause,
-            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x20, null)
+            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x20, null, null, true),
+        new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerNextTodo,
+            HotkeyModifiers.Control, 0x09, null, null, true),
+        new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerPreviousTodo,
+            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x09, null, null, true)
     ];
 
     /// <summary>

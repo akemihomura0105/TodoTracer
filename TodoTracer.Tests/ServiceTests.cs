@@ -5,6 +5,7 @@ using TodoTracer.Core.Abstractions;
 using TodoTracer.Core.Models;
 using TodoTracer.Core.Services;
 using TodoTracer.Core.Settings;
+using TodoTracer.Infrastructure;
 using TodoTracer.Infrastructure.Data;
 using TodoTracer.Infrastructure.Services;
 
@@ -195,6 +196,303 @@ public sealed class SmartListQueryTests
     }
 }
 
+public sealed class TodoCommandCreateTests
+{
+    [Fact]
+    public async Task Create_with_single_custom_initial_tag_also_links_inbox()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid customId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            customId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "摸鱼" });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+
+        var todoId = await cmds.CreateTodoAsync("task", null, [customId]);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Equal(2, tagIds.Count);
+            Assert.Contains(inboxId, tagIds);
+            Assert.Contains(customId, tagIds);
+        }
+    }
+
+    [Fact]
+    public async Task Create_with_null_initial_tags_links_only_inbox()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+
+        var todoId = await cmds.CreateTodoAsync("only inbox");
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Single(tagIds);
+            Assert.Equal(inboxId, tagIds[0]);
+        }
+    }
+
+    private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
+public sealed class InboxRepairTests
+{
+    [Fact]
+    public async Task Repair_adds_inbox_to_incomplete_active_todos_missing_it()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid customId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            customId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "x" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoId, Title = "legacy", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = customId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+
+        await DatabaseStartup.RepairIncompleteTodosMissingInboxAsync(factory, registry);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Equal(2, tagIds.Count);
+            Assert.Contains(inboxId, tagIds);
+        }
+    }
+
+    [Fact]
+    public async Task Repair_skips_completed_todos_without_inbox()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid customId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            customId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "done-tag" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo
+            {
+                Id = todoId,
+                Title = "done",
+                IsCompleted = true,
+                CreatedAtUtc = DateTime.UtcNow,
+                UpdatedAtUtc = DateTime.UtcNow
+            });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = customId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+
+        await DatabaseStartup.RepairIncompleteTodosMissingInboxAsync(factory, registry);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Single(tagIds);
+            Assert.Equal(customId, tagIds[0]);
+        }
+    }
+
+    private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
+public sealed class TagDeletionTests
+{
+    [Fact]
+    public async Task Delete_custom_assigns_inbox_when_todo_only_had_that_tag()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid customId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            customId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "项目A" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoId, Title = "x", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = customId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+
+        await cmds.DeleteTagAsync(customId);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            Assert.False(await ctx.Tags.AnyAsync(t => t.Id == customId));
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Single(tagIds);
+            Assert.Equal(inboxId, tagIds[0]);
+        }
+    }
+
+    [Fact]
+    public async Task Delete_reserved_tag_throws()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid todayId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            todayId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = todayId, Kind = TagKind.Today, DisplayName = "今日" });
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cmds.DeleteTagAsync(todayId));
+    }
+
+    [Fact]
+    public async Task Delete_custom_removes_smart_list_that_only_referenced_it()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid customId;
+        Guid listId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            customId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "solo" });
+
+            listId = Guid.NewGuid();
+            ctx.SmartLists.Add(new SmartList { Id = listId, Name = "only", CombineMode = SmartListCombineMode.And });
+            ctx.SmartListTags.Add(new SmartListTag { SmartListId = listId, TagId = customId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new DbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+
+        var deletedLists = await cmds.DeleteTagAsync(customId);
+
+        Assert.Single(deletedLists);
+        Assert.Equal(listId, deletedLists[0]);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            Assert.False(await ctx.SmartLists.AnyAsync(x => x.Id == listId));
+        }
+    }
+
+    private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
 public sealed class HotkeyConfigValidationTests
 {
     [Fact]
@@ -202,8 +500,8 @@ public sealed class HotkeyConfigValidationTests
     {
         var list = new List<HotkeyBindingDto>
         {
-            new(Guid.NewGuid(), HotkeyAction.ActivateMainWindow, HotkeyModifiers.Control, 0x54, null),
-            new(Guid.NewGuid(), HotkeyAction.QuickCreateTodo, HotkeyModifiers.Control, 0x54, null),
+            new(Guid.NewGuid(), HotkeyAction.ActivateMainWindow, HotkeyModifiers.Control, 0x54, null, null),
+            new(Guid.NewGuid(), HotkeyAction.QuickCreateTodo, HotkeyModifiers.Control, 0x54, null, null),
         };
         var c = HotkeyConfigValidation.FindModifierKeyConflicts(list);
         Assert.Single(c);

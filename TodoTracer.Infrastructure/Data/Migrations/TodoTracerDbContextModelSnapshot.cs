@@ -17,21 +17,6 @@ namespace TodoTracer.Infrastructure.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "8.0.16");
 
-            modelBuilder.Entity("TodoTracer.Core.Models.PinnedTimerTodo", b =>
-                {
-                    b.Property<Guid>("TodoId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Order")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("TodoId");
-
-                    b.HasIndex("Order");
-
-                    b.ToTable("PinnedTimerTodos");
-                });
-
             modelBuilder.Entity("TodoTracer.Core.Models.SettingsEntry", b =>
                 {
                     b.Property<string>("Key")
@@ -184,17 +169,6 @@ namespace TodoTracer.Infrastructure.Data.Migrations
                     b.HasIndex("TodoId");
 
                     b.ToTable("TodoTags");
-                });
-
-            modelBuilder.Entity("TodoTracer.Core.Models.PinnedTimerTodo", b =>
-                {
-                    b.HasOne("TodoTracer.Core.Models.Todo", "Todo")
-                        .WithMany()
-                        .HasForeignKey("TodoId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Todo");
                 });
 
             modelBuilder.Entity("TodoTracer.Core.Models.SmartListTag", b =>

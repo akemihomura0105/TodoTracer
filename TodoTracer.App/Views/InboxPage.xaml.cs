@@ -3,13 +3,14 @@ using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using TodoTracer.App.Controls;
 using TodoTracer.App.Hosting;
 using TodoTracer.Core.Dtos;
 using TodoTracer.Core.Services;
 
 namespace TodoTracer.App.Views;
 
-public sealed partial class InboxPage : Page
+public sealed partial class InboxPage : Page, IQuickAddFocusTarget
 {
     private const string ListContext = "未完成";
 
@@ -54,9 +55,20 @@ public sealed partial class InboxPage : Page
 
     private async void OnTaskRowCompleteChanged(object sender, TodoItemVm e) => await LoadAsync();
 
-    private async void OnQuickAddSubmit(object sender, string title)
+    private async void OnTaskRowTodoMutated(object sender, object e) => await LoadAsync();
+
+    private async void OnQuickAddSubmit(object sender, QuickAddSubmittedEventArgs e)
     {
-        _ = await Commands.CreateTodoAsync(title, null, null);
+        IReadOnlyList<Guid>? tagIds = e.OptionalTagId is { } id ? [id] : null;
+        _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
+    }
+
+    public bool TryFocusQuickAdd()
+    {
+        if (QuickAdd.Visibility != Visibility.Visible)
+            return false;
+        QuickAdd.FocusInput();
+        return true;
     }
 }

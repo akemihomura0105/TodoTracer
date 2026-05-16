@@ -7,6 +7,11 @@ using TodoTracer.Infrastructure.Data;
 
 namespace TodoTracer.Infrastructure.Services;
 
+/// <summary>
+/// 计时切换候选为全部「未完成、未归档」待办，按最近计时段（无段则用创建时间）降序排序；
+/// 若该有效时间落在当前每日刷新周期起点之前，则带「今日」标签的项在同时间戳下优先于未带「今日」的项。
+/// 热键 <see cref="NextCandidateAsync"/> / <see cref="PreviousCandidateAsync"/> 在此全量列表内循环。
+/// </summary>
 public sealed class ActiveTimerService(
     IDbContextFactory<TodoTracerDbContext> dbFactory,
     ITimeSegmentRepository segments,
@@ -162,7 +167,7 @@ public sealed class ActiveTimerService(
         if (open is null)
         {
             if (Snapshot.IsRunning || Snapshot.ActiveTodoId is not null)
-                SetSnapshot(false, null, null, null);
+                SetSnapshot(false, null, null, null, TimerStateUpdateKind.SyncedFromOpenSegment);
             return;
         }
 
@@ -170,7 +175,7 @@ public sealed class ActiveTimerService(
             && activeId == open.TodoId && started == open.StartedAtUtc)
             return;
 
-        SetSnapshot(true, open.TodoId, open.Todo.Title, open.StartedAtUtc);
+        SetSnapshot(true, open.TodoId, open.Todo.Title, open.StartedAtUtc, TimerStateUpdateKind.SyncedFromOpenSegment);
         await AlignCandidateIndexAsync(open.TodoId, cancellationToken);
     }
 
@@ -189,61 +194,66 @@ public sealed class ActiveTimerService(
 
     private async Task RefreshCandidatesAsync(CancellationToken cancellationToken)
     {
-        var cfg = await settings.GetAsync(cancellationToken);
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var cfg = await settings.GetAsync(cancellationToken);
+        var todayId = await tags.GetTodayTagIdAsync(cancellationToken);
+        var cycleStartUtc = TodayCycleBoundary.GetCurrentCycleStartUtc(cfg, clock);
 
-        List<Guid> list;
-        switch (cfg.TimerCandidateMode)
-        {
-            case Core.TimerCandidateMode.TodayIncomplete:
+        var lastSegmentRows = await db.TimeSegments.AsNoTracking()
+            .GroupBy(s => s.TodoId)
+            .Select(g => new
             {
-                var todayId = await tags.GetTodayTagIdAsync(cancellationToken);
-                list = await db.Todos.AsNoTracking()
-                    .Where(t => !t.IsArchived && !t.IsCompleted)
-                    .Where(t => t.TodoTags.Any(tt => tt.TagId == todayId))
-                    .OrderBy(t => t.SortOrder)
-                    .ThenByDescending(t => t.UpdatedAtUtc)
-                    .Select(t => t.Id)
-                    .ToListAsync(cancellationToken);
-                break;
-            }
-            case Core.TimerCandidateMode.RecentN:
-            {
-                var n = Math.Clamp(cfg.RecentN, 1, 100);
-                var recent = await db.TimeSegments.AsNoTracking()
-                    .OrderByDescending(x => x.StartedAtUtc)
-                    .Take(500)
-                    .Select(x => new { x.TodoId, x.StartedAtUtc, x.EndedAtUtc })
-                    .ToListAsync(cancellationToken);
+                TodoId = g.Key,
+                LastTimingUtc = g.Max(s => s.EndedAtUtc ?? s.LastHeartbeatUtc ?? s.StartedAtUtc),
+            })
+            .ToListAsync(cancellationToken);
 
-                list = recent
-                    .Select(x => x.TodoId)
-                    .Distinct()
-                    .Take(n)
-                    .ToList();
-                break;
-            }
-            case Core.TimerCandidateMode.PinnedQueue:
-            default:
-            {
-                list = await db.PinnedTimerTodos.AsNoTracking()
-                    .OrderBy(x => x.Order)
-                    .Select(x => x.TodoId)
-                    .ToListAsync(cancellationToken);
-                break;
-            }
-        }
+        var lastByTodoId = lastSegmentRows.ToDictionary(x => x.TodoId, x => x.LastTimingUtc);
 
-        if (_candidates.SequenceEqual(list))
+        var baseRows = await db.Todos.AsNoTracking()
+            .Where(t => !t.IsArchived && !t.IsCompleted)
+            .Select(t => new
+            {
+                t.Id,
+                t.CreatedAtUtc,
+                t.SortOrder,
+                t.Title,
+                HasTodayTag = t.TodoTags.Any(tt => tt.TagId == todayId),
+            })
+            .ToListAsync(cancellationToken);
+
+        var orderedIds = baseRows
+            .Select(t =>
+            {
+                var lastTimed = lastByTodoId.TryGetValue(t.Id, out var u) ? u : (DateTime?)null;
+                var effectiveUtc = lastTimed ?? t.CreatedAtUtc;
+                var isStale = effectiveUtc < cycleStartUtc;
+                return (t.Id, EffectiveUtc: effectiveUtc, IsStale: isStale, t.HasTodayTag, t.SortOrder, t.Title);
+            })
+            .OrderByDescending(x => x.EffectiveUtc)
+            .ThenByDescending(x => x.IsStale && x.HasTodayTag)
+            .ThenBy(x => x.SortOrder)
+            .ThenBy(x => x.Title)
+            .ThenBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToList();
+
+        if (_candidates.SequenceEqual(orderedIds))
             return;
 
-        _candidates = list;
+        _candidates = orderedIds;
         _index = Math.Clamp(_index, 0, Math.Max(0, _candidates.Count - 1));
     }
 
-    private void SetSnapshot(bool running, Guid? todoId, string? title, DateTime? startedUtc)
+    private void SetSnapshot(
+        bool running,
+        Guid? todoId,
+        string? title,
+        DateTime? startedUtc,
+        TimerStateUpdateKind updateKind = TimerStateUpdateKind.Normal)
     {
+        var previous = Snapshot;
         Snapshot = new TimerStateDto(running, todoId, title, startedUtc);
-        StateChanged?.Invoke(this, new TimerStateChangedEventArgs(Snapshot));
+        StateChanged?.Invoke(this, new TimerStateChangedEventArgs(Snapshot, previous, updateKind));
     }
 }

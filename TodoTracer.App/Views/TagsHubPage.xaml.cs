@@ -1,4 +1,7 @@
+using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using TodoTracer.Core;
 using TodoTracer.Core.Dtos;
 using TodoTracer.Core.Services;
@@ -22,7 +25,7 @@ public sealed partial class TagsHubPage : Page
     {
         _rows.Clear();
         foreach (var t in await Queries.GetTagsAsync())
-            _rows.Add(new HubRowVm($"标签 · {t.DisplayName}", $"{t.TodoCount} 项", HubKind.Tag, t.Id));
+            _rows.Add(new HubRowVm($"标签 · {t.DisplayName}", $"{t.TodoCount} 项", HubKind.Tag, t.Id, t.Kind));
 
         foreach (var s in await Queries.GetSmartListsAsync())
         {
@@ -82,7 +85,61 @@ public sealed partial class TagsHubPage : Page
             mw.NavigateToSmartList(row.Id);
     }
 
-    private sealed record HubRowVm(string Title, string Subtitle, HubKind Kind, Guid Id);
+    private async void OnDeleteTagRowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: Guid tagId })
+            return;
+
+        var row = _rows.FirstOrDefault(r =>
+            r.Kind == HubKind.Tag && r.Id == tagId && r.ForTagKind == TagKind.Custom);
+        if (row is null)
+            return;
+
+        var dlg = new ContentDialog
+        {
+            Title = "删除标签",
+            Content =
+                $"确定要删除标签「{row.DisplayNameForConfirm}」吗？该操作不可撤销。\n\n仅包含此标签的智能列表将被一并删除；其余列表将移除对该标签的引用。仅剩该标签的待办将回到「未完成」。",
+            PrimaryButtonText = "删除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        try
+        {
+            var deletedLists = await Commands.DeleteTagAsync(tagId);
+            if (App.MainWindowInstance is { } mw)
+                mw.NavigateAwayAfterTagDelete(tagId, deletedLists);
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _ = await new ContentDialog
+            {
+                Title = "无法删除标签",
+                Content = ex.Message,
+                CloseButtonText = "确定",
+                XamlRoot = XamlRoot
+            }.ShowAsync();
+        }
+    }
+
+    private sealed record HubRowVm(string Title, string Subtitle, HubKind Kind, Guid Id, TagKind? ForTagKind = null)
+    {
+        /// <summary>用于删除确认对话框展示的标签名（去掉前缀）。</summary>
+        public string DisplayNameForConfirm =>
+            Title.StartsWith("标签 · ", StringComparison.Ordinal)
+                ? Title["标签 · ".Length..]
+                : Title;
+
+        public Visibility DeleteButtonVisibility =>
+            Kind == HubKind.Tag && ForTagKind == TagKind.Custom ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private enum HubKind
     {

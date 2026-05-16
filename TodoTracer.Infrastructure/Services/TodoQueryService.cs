@@ -102,6 +102,7 @@ public sealed class TodoQueryService(IDbContextFactory<TodoTracerDbContext> dbFa
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         return await db.Tags.AsNoTracking()
             .OrderBy(t => t.DisplayName)
+            .ThenBy(t => t.Id)
             .Select(t => new TagDto(
                 t.Id,
                 t.Kind,

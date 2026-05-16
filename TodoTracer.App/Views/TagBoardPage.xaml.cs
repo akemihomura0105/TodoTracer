@@ -1,17 +1,22 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using TodoTracer.App.Controls;
 using TodoTracer.App.Hosting;
 using TodoTracer.Core.Dtos;
 using TodoTracer.Core.Services;
 
 namespace TodoTracer.App.Views;
 
-public sealed partial class TagBoardPage : Page
+public sealed partial class TagBoardPage : Page, IQuickAddFocusTarget
 {
+    /// <summary>当前看板对应的标签 Id（导航参数）。</summary>
+    public Guid BoardTagId => _tagId;
+
     private Guid _tagId;
     private string _listTitle = "标签";
 
@@ -68,9 +73,22 @@ public sealed partial class TagBoardPage : Page
 
     private async void OnTaskRowCompleteChanged(object sender, TodoItemVm e) => await LoadAsync();
 
-    private async void OnQuickAddSubmit(object sender, string title)
+    private async void OnTaskRowTodoMutated(object sender, object e) => await LoadAsync();
+
+    private async void OnQuickAddSubmit(object sender, QuickAddSubmittedEventArgs e)
     {
-        _ = await Commands.CreateTodoAsync(title, null, [_tagId]);
+        var tagIds = new List<Guid> { _tagId };
+        if (e.OptionalTagId is { } opt && opt != _tagId)
+            tagIds.Add(opt);
+        _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
+    }
+
+    public bool TryFocusQuickAdd()
+    {
+        if (QuickAdd.Visibility != Visibility.Visible)
+            return false;
+        QuickAdd.FocusInput();
+        return true;
     }
 }

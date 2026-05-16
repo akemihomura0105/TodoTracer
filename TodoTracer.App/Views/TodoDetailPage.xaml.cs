@@ -54,15 +54,15 @@ public sealed partial class TodoDetailPage : Page
         var segs = await Segments.GetSegmentsForTodoAsync(_todoId);
         SegmentsList.ItemsSource = segs
             .Select(s =>
-                $"{s.StartedAtUtc:O} → {(s.EndedAtUtc is { } e ? e.ToString("O") : "进行中")}")
+                $"{UtcDateTimeDisplay.FormatIsoSeconds(s.StartedAtUtc)} → {(s.EndedAtUtc is { } e ? UtcDateTimeDisplay.FormatIsoSeconds(e) : "进行中")}")
             .ToList();
     }
 
     private void RenderTimer()
     {
         var snap = Timer.Snapshot;
-        TimerState.Text = snap.IsRunning
-            ? $"运行中：{snap.ActiveTodoTitle}（开始 UTC {snap.SegmentStartedAtUtc:O}）"
+        TimerState.Text = snap.IsRunning && snap.SegmentStartedAtUtc is { } segStart
+            ? $"运行中：{snap.ActiveTodoTitle}（开始 UTC {UtcDateTimeDisplay.FormatIsoSeconds(segStart)}）"
             : "未运行";
     }
 

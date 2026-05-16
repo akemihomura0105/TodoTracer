@@ -36,6 +36,7 @@
                                 <controls:TaskListItemView
                                     Margin="0,0,0,6"
                                     CompleteStateChanged="OnTaskRowCompleteChanged"
+                                    TodoMutated="OnTaskRowTodoMutated"
                                     ViewModel="{x:Bind}" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -80,6 +81,7 @@
                                     <controls:TaskListItemView
                                         Margin="0,0,0,6"
                                         CompleteStateChanged="OnTaskRowCompleteChanged"
+                                        TodoMutated="OnTaskRowTodoMutated"
                                         ViewModel="{x:Bind}" />
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -134,7 +136,7 @@
                                     <DataTemplate x:DataType="views:TodoItemVm">
                                         <Border
                                             Padding="12,10"
-                                            Background="#3A3A3E"
+                                            Background="{StaticResource CompletedPillBrush}"
                                             CornerRadius="8">
                                             <StackPanel Spacing="4">
                                                 <TextBlock

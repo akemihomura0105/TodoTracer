@@ -44,16 +44,32 @@
                         Padding="14,12"
                         Background="{StaticResource AppCardBrush}"
                         CornerRadius="8">
-                        <StackPanel Spacing="4">
-                            <TextBlock
-                                FontSize="16"
-                                Text="{Binding Title}"
-                                TextTrimming="CharacterEllipsis" />
-                            <TextBlock
-                                FontSize="12"
-                                Foreground="{StaticResource MutedForegroundBrush}"
-                                Text="{Binding Subtitle}" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="4">
+                                <TextBlock
+                                    FontSize="16"
+                                    Text="{Binding Title}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    FontSize="12"
+                                    Foreground="{StaticResource MutedForegroundBrush}"
+                                    Text="{Binding Subtitle}" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="删除标签"
+                                Click="OnDeleteTagRowClick"
+                                Style="{StaticResource SidebarSecondaryButtonStyle}"
+                                Tag="{Binding Id}"
+                                Visibility="{Binding DeleteButtonVisibility}">
+                                <SymbolIcon Symbol="Delete" />
+                            </Button>
+                        </Grid>
                     </Border>
                 </DataTemplate>
             </ListView.ItemTemplate>

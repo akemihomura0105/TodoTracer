@@ -31,16 +31,16 @@ public sealed class TodoCommandService(IDbContextFactory<TodoTracerDbContext> db
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         db.Todos.Add(todo);
 
-        if (initialTagIds is { Count: > 0 })
+        var inboxId = await tagRegistry.GetFallbackInboxTagIdAsync(cancellationToken);
+        var mergedTagIds = new HashSet<Guid> { inboxId };
+        if (initialTagIds is not null)
         {
-            foreach (var tagId in initialTagIds.Distinct())
-                db.TodoTags.Add(new TodoTag { TodoId = todo.Id, TagId = tagId });
+            foreach (var tagId in initialTagIds)
+                mergedTagIds.Add(tagId);
         }
-        else
-        {
-            var inboxId = await tagRegistry.GetFallbackInboxTagIdAsync(cancellationToken);
-            db.TodoTags.Add(new TodoTag { TodoId = todo.Id, TagId = inboxId });
-        }
+
+        foreach (var tagId in mergedTagIds)
+            db.TodoTags.Add(new TodoTag { TodoId = todo.Id, TagId = tagId });
 
         await db.SaveChangesAsync(cancellationToken);
         return todo.Id;
@@ -138,6 +138,53 @@ public sealed class TodoCommandService(IDbContextFactory<TodoTracerDbContext> db
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<Guid>> DeleteTagAsync(Guid tagId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var tag = await db.Tags.SingleOrDefaultAsync(x => x.Id == tagId, cancellationToken)
+            ?? throw new InvalidOperationException("找不到标签。");
+
+        if (tag.Kind != TagKind.Custom)
+            throw new InvalidOperationException("保留标签不可删除。");
+
+        var inboxId = await tagRegistry.GetFallbackInboxTagIdAsync(cancellationToken);
+
+        var todoIdsWithTag = await db.TodoTags
+            .Where(tt => tt.TagId == tagId)
+            .Select(tt => tt.TodoId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        foreach (var todoId in todoIdsWithTag)
+        {
+            var cnt = await db.TodoTags.CountAsync(x => x.TodoId == todoId, cancellationToken);
+            if (cnt == 1)
+                db.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = inboxId });
+        }
+
+        var deletedSmartLists = new List<Guid>();
+        var smartListIdsWithTag = await db.SmartListTags
+            .Where(x => x.TagId == tagId)
+            .Select(x => x.SmartListId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        foreach (var smartListId in smartListIdsWithTag)
+        {
+            var tagCount = await db.SmartListTags.CountAsync(x => x.SmartListId == smartListId, cancellationToken);
+            if (tagCount != 1)
+                continue;
+
+            var list = await db.SmartLists.SingleAsync(x => x.Id == smartListId, cancellationToken);
+            db.SmartLists.Remove(list);
+            deletedSmartLists.Add(smartListId);
+        }
+
+        db.Tags.Remove(tag);
+        await db.SaveChangesAsync(cancellationToken);
+        return deletedSmartLists;
+    }
+
     public async Task AddTagToTodoAsync(Guid todoId, Guid tagId, CancellationToken cancellationToken = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
@@ -224,41 +271,6 @@ public sealed class TodoCommandService(IDbContextFactory<TodoTracerDbContext> db
             return;
 
         db.SmartLists.Remove(list);
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task SetPinnedTimerOrderAsync(IReadOnlyList<Guid> todoIdsInOrder, CancellationToken cancellationToken = default)
-    {
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-        var existing = await db.PinnedTimerTodos.ToListAsync(cancellationToken);
-        db.PinnedTimerTodos.RemoveRange(existing);
-
-        var order = 0;
-        foreach (var id in todoIdsInOrder)
-            db.PinnedTimerTodos.Add(new PinnedTimerTodo { TodoId = id, Order = order++ });
-
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task PinTodoForTimerAsync(Guid todoId, CancellationToken cancellationToken = default)
-    {
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-        if (await db.PinnedTimerTodos.AnyAsync(x => x.TodoId == todoId, cancellationToken))
-            return;
-
-        var max = await db.PinnedTimerTodos.Select(x => (int?)x.Order).MaxAsync(cancellationToken) ?? -1;
-        db.PinnedTimerTodos.Add(new PinnedTimerTodo { TodoId = todoId, Order = max + 1 });
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
-    public async Task UnpinTodoForTimerAsync(Guid todoId, CancellationToken cancellationToken = default)
-    {
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-        var row = await db.PinnedTimerTodos.SingleOrDefaultAsync(x => x.TodoId == todoId, cancellationToken);
-        if (row is null)
-            return;
-
-        db.PinnedTimerTodos.Remove(row);
         await db.SaveChangesAsync(cancellationToken);
     }
 }

@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -13,6 +12,7 @@ using TodoTracer.Core.Models;
 using TodoTracer.Core.Services;
 using TodoTracer.Core.Settings;
 using TodoTracer.Infrastructure.Data;
+using TodoTracer.Infrastructure.Windows;
 using Windows.System;
 using WinRT.Interop;
 
@@ -22,6 +22,10 @@ public sealed partial class SettingsPage : Page
 {
     private HotkeyAction? _recordingAction;
     private readonly Dictionary<HotkeyAction, HotkeyUiRow> _hotkeyRows = new();
+    private readonly Dictionary<HotkeyAction, ComboBox> _bookmarkCombos = new();
+    private bool _suppressBookmarkSync;
+    private bool _suppressBackgroundToggle;
+    private IReadOnlyList<BookmarkTodoPick> _bookmarkPickItems = Array.Empty<BookmarkTodoPick>();
 
     public SettingsPage()
     {
@@ -36,35 +40,109 @@ public sealed partial class SettingsPage : Page
         var s = await SettingsSvc.GetAsync();
         TodayEnabled.IsOn = s.TodayRefreshEnabled;
         TodayTime.Time = s.TodayRefreshTime.ToTimeSpan();
-        CandidateMode.SelectedIndex = s.TimerCandidateMode switch
-        {
-            TimerCandidateMode.RecentN => 1,
-            TimerCandidateMode.PinnedQueue => 2,
-            _ => 0
-        };
-
-        RecentN.Value = s.RecentN;
         AutoStartSwitch.IsOn = s.AutoStartTimerOnSwitch;
         AllowCompletedSwitch.IsOn = s.AllowTimerOnCompletedTodos;
 
         TodayName.Text = s.TodayDisplayName;
         InboxName.Text = s.InboxDisplayName;
 
+        await LoadBookmarkPickListAsync();
+        await AppendMissingBookmarkTargetsFromSettingsAsync(s);
         RebuildHotkeyUi(s);
+    }
+
+    private async Task AppendMissingBookmarkTargetsFromSettingsAsync(AppSettings s)
+    {
+        var map = AppSettingsHotkeyResolver.GetEditorBindings(s);
+        var missing = new List<Guid>();
+        foreach (var action in Enum.GetValues<HotkeyAction>())
+        {
+            if (!HotkeyActions.IsTimerBookmark(action))
+                continue;
+            if (!map.TryGetValue(action, out var b) || b?.TargetTodoId is not { } id)
+                continue;
+            if (_bookmarkPickItems.Any(p => p.Id == id))
+                continue;
+            missing.Add(id);
+        }
+
+        if (missing.Count == 0)
+            return;
+
+        try
+        {
+            var q = App.CurrentHost.GetRequiredService<ITodoQueryService>();
+            var extra = new List<BookmarkTodoPick>();
+            foreach (var id in missing)
+            {
+                var d = await q.GetTodoAsync(id);
+                extra.Add(d is null
+                    ? new BookmarkTodoPick(id, $"（待办已删除）{id:D}")
+                    : new BookmarkTodoPick(id, $"已绑定 · {d.Title}"));
+            }
+
+            _bookmarkPickItems = _bookmarkPickItems.Concat(extra).ToList();
+        }
+        catch
+        {
+            // 忽略：下拉列表仅用于编辑，缺失项仍保存在 Binding 中
+        }
+    }
+
+    private async Task LoadBookmarkPickListAsync()
+    {
+        try
+        {
+            var q = App.CurrentHost.GetRequiredService<ITodoQueryService>();
+            var today = await q.QueryTodayAsync();
+            var inbox = await q.QueryInboxAsync();
+
+            var seen = new HashSet<Guid>();
+            var list = new List<BookmarkTodoPick> { new(null, "（未选择目标）") };
+            foreach (var t in today)
+            {
+                if (!seen.Add(t.Id))
+                    continue;
+                list.Add(new BookmarkTodoPick(t.Id, $"今日 · {t.Title}"));
+            }
+
+            foreach (var t in inbox)
+            {
+                if (!seen.Add(t.Id))
+                    continue;
+                list.Add(new BookmarkTodoPick(t.Id, $"未完成 · {t.Title}"));
+            }
+
+            _bookmarkPickItems = list;
+        }
+        catch
+        {
+            _bookmarkPickItems = new[] { new BookmarkTodoPick(null, "（未选择目标）") };
+        }
     }
 
     private void RebuildHotkeyUi(AppSettings s)
     {
         HotkeysPanel.Children.Clear();
         _hotkeyRows.Clear();
+        _bookmarkCombos.Clear();
         var map = AppSettingsHotkeyResolver.GetEditorBindings(s);
         foreach (var action in Enum.GetValues<HotkeyAction>())
         {
+            if (!HotkeyActions.SupportsGlobalHotkeyConfigurable(action))
+                continue;
+
             _ = map.TryGetValue(action, out var binding);
 
+            var isBookmark = HotkeyActions.IsTimerBookmark(action);
             var grid = new Grid { ColumnSpacing = 8, MinHeight = 40 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = isBookmark ? new GridLength(1, GridUnitType.Star) : new GridLength(0)
+            });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -76,27 +154,118 @@ public sealed partial class SettingsPage : Page
             };
             Grid.SetColumn(title, 0);
 
+            var bookmarkCombo = new ComboBox
+            {
+                ItemsSource = _bookmarkPickItems,
+                DisplayMemberPath = nameof(BookmarkTodoPick.Title),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(bookmarkCombo, 1);
+            if (!isBookmark)
+                bookmarkCombo.Visibility = Visibility.Collapsed;
+
+            bookmarkCombo.SelectionChanged += (_, _) =>
+            {
+                if (_suppressBookmarkSync || !isBookmark)
+                    return;
+                ApplyBookmarkPickFromCombo(action);
+            };
+
+            if (isBookmark)
+                _bookmarkCombos[action] = bookmarkCombo;
+
             var box = new TextBox { IsReadOnly = true, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(box, 1);
+            Grid.SetColumn(box, 2);
+
+            var bgToggle = new ToggleSwitch
+            {
+                Header = "后台触发",
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            ToolTipService.SetToolTip(
+                bgToggle,
+                "开启后，即使 TodoTracer 在后台也会响应此快捷键；关闭则仅当本应用处于前台（含其控件获得焦点）时触发。");
+            Grid.SetColumn(bgToggle, 3);
+            bgToggle.Toggled += (_, _) => OnAllowBackgroundToggled(action, bgToggle);
 
             var recordBtn = new Button { Content = "录制" };
-            Grid.SetColumn(recordBtn, 2);
+            Grid.SetColumn(recordBtn, 4);
             recordBtn.Click += (_, _) => StartRecording(action);
 
             var clearBtn = new Button { Content = "清除" };
-            Grid.SetColumn(clearBtn, 3);
+            Grid.SetColumn(clearBtn, 5);
             clearBtn.Click += (_, _) => ClearRow(action);
 
             grid.Children.Add(title);
+            grid.Children.Add(bookmarkCombo);
             grid.Children.Add(box);
+            grid.Children.Add(bgToggle);
             grid.Children.Add(recordBtn);
             grid.Children.Add(clearBtn);
 
             HotkeysPanel.Children.Add(grid);
-            _hotkeyRows[action] = new HotkeyUiRow { DisplayBox = box, Binding = binding };
+            _hotkeyRows[action] = new HotkeyUiRow
+            {
+                DisplayBox = box,
+                AllowBackgroundToggle = bgToggle,
+                Binding = binding
+            };
             UpdateHotkeyDisplay(action);
+
+            if (isBookmark)
+                SyncBookmarkComboFromBinding(action);
         }
     }
+
+    private void ApplyBookmarkPickFromCombo(HotkeyAction action)
+    {
+        if (!_hotkeyRows.TryGetValue(action, out var row))
+            return;
+        if (!_bookmarkCombos.TryGetValue(action, out var combo))
+            return;
+
+        var pick = combo.SelectedItem as BookmarkTodoPick;
+        var todoId = pick?.Id;
+
+        var prev = row.Binding;
+        var id = prev?.Id ?? Guid.NewGuid();
+        var mods = prev?.Modifiers ?? HotkeyModifiers.None;
+        var vk = prev?.VirtualKey ?? 0;
+        var quick = prev?.QuickCreateProfileId;
+        var allowBg = prev?.AllowBackground;
+        row.Binding = new HotkeyBindingDto(id, action, mods, vk, quick, todoId, allowBg);
+    }
+
+    private void SyncBookmarkComboFromBinding(HotkeyAction action)
+    {
+        if (!_bookmarkCombos.TryGetValue(action, out var combo))
+            return;
+        if (!_hotkeyRows.TryGetValue(action, out var row))
+            return;
+
+        var target = row.Binding?.TargetTodoId;
+        _suppressBookmarkSync = true;
+        try
+        {
+            BookmarkTodoPick? sel = null;
+            foreach (var item in _bookmarkPickItems)
+            {
+                if (item.Id == target)
+                {
+                    sel = item;
+                    break;
+                }
+            }
+
+            combo.SelectedItem = sel ?? _bookmarkPickItems[0];
+        }
+        finally
+        {
+            _suppressBookmarkSync = false;
+        }
+    }
+
+    private sealed record BookmarkTodoPick(Guid? Id, string Title);
 
     private void StartRecording(HotkeyAction action)
     {
@@ -113,21 +282,54 @@ public sealed partial class SettingsPage : Page
     {
         _hotkeyRows[action].Binding = null;
         UpdateHotkeyDisplay(action);
+        if (HotkeyActions.IsTimerBookmark(action))
+            SyncBookmarkComboFromBinding(action);
     }
 
     private void UpdateHotkeyDisplay(HotkeyAction action)
     {
         var row = _hotkeyRows[action];
-        row.DisplayBox.Text = row.Binding is { } b
+        row.DisplayBox.Text = row.Binding is { } b && HotkeyBindingHelpers.IsRegisterable(b)
             ? HotkeyFormatter.Format(b.Modifiers, b.VirtualKey)
             : "（未设置）";
+        SyncAllowBackgroundToggle(action);
     }
 
-    private static bool IsVkDown(VirtualKey key)
+    private void SyncAllowBackgroundToggle(HotkeyAction action)
     {
-        var st = (int)InputKeyboardSource.GetKeyStateForCurrentThread(key);
-        // CoreVirtualKeyStates.Down == 2
-        return (st & 2) != 0;
+        if (!_hotkeyRows.TryGetValue(action, out var row))
+            return;
+
+        _suppressBackgroundToggle = true;
+        try
+        {
+            var t = row.AllowBackgroundToggle;
+            var b = row.Binding;
+            if (b is null)
+            {
+                t.IsEnabled = false;
+                t.IsOn = false;
+            }
+            else
+            {
+                t.IsEnabled = true;
+                t.IsOn = HotkeyBindingHelpers.GetEffectiveAllowBackground(b);
+            }
+        }
+        finally
+        {
+            _suppressBackgroundToggle = false;
+        }
+    }
+
+    private void OnAllowBackgroundToggled(HotkeyAction action, ToggleSwitch toggle)
+    {
+        if (_suppressBackgroundToggle)
+            return;
+        if (!_hotkeyRows.TryGetValue(action, out var row) || row.Binding is not { } b)
+            return;
+
+        row.Binding = b with { AllowBackground = toggle.IsOn };
     }
 
     private void OnPagePreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -150,15 +352,9 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        var mods = HotkeyModifiers.None;
-        if (IsVkDown(VirtualKey.Control))
-            mods |= HotkeyModifiers.Control;
-        if (IsVkDown(VirtualKey.Shift))
-            mods |= HotkeyModifiers.Shift;
-        if (IsVkDown(VirtualKey.Menu))
-            mods |= HotkeyModifiers.Alt;
-        if (IsVkDown(VirtualKey.LeftWindows) || IsVkDown(VirtualKey.RightWindows))
-            mods |= HotkeyModifiers.Win;
+        // WinUI InputKeyboardSource 在 PreviewKeyDown 时修饰键状态不可靠（曾出现 Ctrl 被误记为 Win）。
+        // 使用与 RegisterHotKey 一致的 Win32 异步键盘状态采样。
+        var mods = HotkeyRecordingPhysicalModifiers.Snapshot();
 
         if (mods == HotkeyModifiers.None)
         {
@@ -172,7 +368,11 @@ public sealed partial class SettingsPage : Page
 
         var row = _hotkeyRows[action];
         var prevId = row.Binding?.Id ?? Guid.NewGuid();
-        row.Binding = new HotkeyBindingDto(prevId, action, mods, (uint)e.Key, null);
+        var prev = row.Binding;
+        var quick = prev?.QuickCreateProfileId;
+        var targetTodo = HotkeyActions.IsTimerBookmark(action) ? prev?.TargetTodoId : null;
+        var allowBg = prev?.AllowBackground;
+        row.Binding = new HotkeyBindingDto(prevId, action, mods, (uint)e.Key, quick, targetTodo, allowBg);
         UpdateHotkeyDisplay(action);
 
         _recordingAction = null;
@@ -228,15 +428,6 @@ public sealed partial class SettingsPage : Page
         var s = await SettingsSvc.GetAsync();
         s.TodayRefreshEnabled = TodayEnabled.IsOn;
         s.TodayRefreshTime = TimeOnly.FromTimeSpan(TodayTime.Time);
-        s.TimerCandidateMode = CandidateMode.SelectedIndex switch
-        {
-            1 => TimerCandidateMode.RecentN,
-            2 => TimerCandidateMode.PinnedQueue,
-            _ => TimerCandidateMode.TodayIncomplete
-        };
-
-        var rv = RecentN.Value;
-        s.RecentN = double.IsNaN(rv) ? 5 : (int)Math.Clamp(rv, 1, 100);
         s.AutoStartTimerOnSwitch = AutoStartSwitch.IsOn;
         s.AllowTimerOnCompletedTodos = AllowCompletedSwitch.IsOn;
 
@@ -281,6 +472,7 @@ public sealed partial class SettingsPage : Page
     private sealed class HotkeyUiRow
     {
         public required TextBox DisplayBox { get; init; }
+        public required ToggleSwitch AllowBackgroundToggle { get; init; }
         public HotkeyBindingDto? Binding { get; set; }
     }
 }

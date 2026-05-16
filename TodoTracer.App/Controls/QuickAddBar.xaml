@@ -7,31 +7,51 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
     <Border
-        Padding="12,10"
+        Padding="14,12"
         Background="{StaticResource AppCardBrush}"
         CornerRadius="10"
-        BorderBrush="#3F3F46"
+        BorderBrush="{StaticResource AppBorderBrush}"
         BorderThickness="1">
-        <Grid ColumnSpacing="12">
+        <Grid ColumnSpacing="14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <FontIcon
                 Grid.Column="0"
                 VerticalAlignment="Center"
                 FontSize="18"
                 Foreground="{StaticResource MutedForegroundBrush}"
-                Glyph="&#xE710;" />
+                Glyph="&#xE710;"
+                IsTabStop="False" />
             <TextBox
                 x:Name="Input"
                 Grid.Column="1"
+                MinHeight="40"
+                TabIndex="0"
                 AcceptsReturn="False"
                 Background="Transparent"
                 BorderThickness="0"
                 KeyDown="OnInputKeyDown"
                 PlaceholderText="添加任务"
-                TextWrapping="NoWrap" />
+                TextWrapping="NoWrap"
+                VerticalAlignment="Center" />
+            <ComboBox
+                x:Name="TagCombo"
+                Grid.Column="2"
+                MinWidth="148"
+                MaxWidth="220"
+                MinHeight="40"
+                TabIndex="1"
+                VerticalAlignment="Center"
+                DisplayMemberPath="DisplayName"
+                DropDownOpened="OnTagComboDropDownOpened"
+                Header="标签（可选）"
+                IsEditable="False"
+                IsTabStop="True"
+                GotFocus="OnTagComboGotFocus"
+                PreviewKeyDown="OnTagComboPreviewKeyDown" />
         </Grid>
     </Border>
 </UserControl>

@@ -63,7 +63,7 @@
                                     Margin="0,0,8,8"
                                     Padding="10,4"
                                     HorizontalAlignment="Left"
-                                    Background="#3F3F46"
+                                    Background="{StaticResource AppBorderBrush}"
                                     CornerRadius="6">
                                     <TextBlock FontSize="13" Text="{Binding}" />
                                 </Border>

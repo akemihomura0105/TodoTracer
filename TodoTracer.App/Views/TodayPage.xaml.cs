@@ -1,15 +1,17 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using TodoTracer.App.Controls;
 using TodoTracer.App.Hosting;
 using TodoTracer.Core.Dtos;
 using TodoTracer.Core.Services;
 
 namespace TodoTracer.App.Views;
 
-public sealed partial class TodayPage : Page
+public sealed partial class TodayPage : Page, IQuickAddFocusTarget
 {
     private const string ListContext = "今日";
 
@@ -60,10 +62,15 @@ public sealed partial class TodayPage : Page
 
     private async void OnTaskRowCompleteChanged(object sender, TodoItemVm e) => await LoadAsync();
 
-    private async void OnQuickAddSubmit(object sender, string title)
+    private async void OnTaskRowTodoMutated(object sender, object e) => await LoadAsync();
+
+    private async void OnQuickAddSubmit(object sender, QuickAddSubmittedEventArgs e)
     {
         var todayId = await Tags.GetTodayTagIdAsync();
-        _ = await Commands.CreateTodoAsync(title, null, [todayId]);
+        var tagIds = new List<Guid> { todayId };
+        if (e.OptionalTagId is { } opt && opt != todayId)
+            tagIds.Add(opt);
+        _ = await Commands.CreateTodoAsync(e.Title, null, tagIds);
         await LoadAsync();
     }
 
@@ -75,5 +82,13 @@ public sealed partial class TodayPage : Page
         var todayId = await Tags.GetTodayTagIdAsync();
         await Commands.AddTagToTodoAsync(vm.Id, todayId);
         await LoadAsync();
+    }
+
+    public bool TryFocusQuickAdd()
+    {
+        if (QuickAdd.Visibility != Visibility.Visible)
+            return false;
+        QuickAdd.FocusInput();
+        return true;
     }
 }

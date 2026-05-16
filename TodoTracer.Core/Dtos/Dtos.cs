@@ -40,10 +40,31 @@ public sealed record TimerStateDto(
     string? ActiveTodoTitle,
     DateTime? SegmentStartedAtUtc);
 
-/// <summary>用于计时器候选列表（与设置中的候选模式一致）。</summary>
+/// <summary>计时器候选（展示与热键/选择器共用，条数由服务层截断）。</summary>
 public sealed record TimerCandidateDto(Guid Id, string Title);
 
-public sealed class TimerStateChangedEventArgs(TimerStateDto state) : EventArgs
+/// <summary>
+/// <see cref="IActiveTimerService.StateChanged"/> 的更新来源，用于区分用户操作与启动时与数据库对齐。
+/// </summary>
+public enum TimerStateUpdateKind
 {
-    public TimerStateDto State { get; } = state;
+    Normal,
+    SyncedFromOpenSegment,
+}
+
+public sealed class TimerStateChangedEventArgs : EventArgs
+{
+    public TimerStateChangedEventArgs(
+        TimerStateDto state,
+        TimerStateDto previousState,
+        TimerStateUpdateKind updateKind = TimerStateUpdateKind.Normal)
+    {
+        State = state;
+        PreviousState = previousState;
+        UpdateKind = updateKind;
+    }
+
+    public TimerStateDto State { get; }
+    public TimerStateDto PreviousState { get; }
+    public TimerStateUpdateKind UpdateKind { get; }
 }

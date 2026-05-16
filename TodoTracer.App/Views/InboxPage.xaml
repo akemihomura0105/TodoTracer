@@ -30,6 +30,7 @@
                             <controls:TaskListItemView
                                 Margin="0,0,0,6"
                                 CompleteStateChanged="OnTaskRowCompleteChanged"
+                                TodoMutated="OnTaskRowTodoMutated"
                                 ViewModel="{x:Bind}" />
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -74,6 +75,7 @@
                                 <controls:TaskListItemView
                                     Margin="0,0,0,6"
                                     CompleteStateChanged="OnTaskRowCompleteChanged"
+                                    TodoMutated="OnTaskRowTodoMutated"
                                     ViewModel="{x:Bind}" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

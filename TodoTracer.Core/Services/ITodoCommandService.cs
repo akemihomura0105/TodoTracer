@@ -30,6 +30,11 @@ public interface ITodoCommandService
 
     Task RenameTagAsync(Guid tagId, string newDisplayName, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// 删除自定义标签；返回因该标签被移除而一并删除的智能列表 Id（仅剩此标签的智能列表）。
+    /// </summary>
+    Task<IReadOnlyList<Guid>> DeleteTagAsync(Guid tagId, CancellationToken cancellationToken = default);
+
     Task AddTagToTodoAsync(Guid todoId, Guid tagId, CancellationToken cancellationToken = default);
 
     Task RemoveTagFromTodoAsync(Guid todoId, Guid tagId, CancellationToken cancellationToken = default);
@@ -48,10 +53,4 @@ public interface ITodoCommandService
         CancellationToken cancellationToken = default);
 
     Task DeleteSmartListAsync(Guid id, CancellationToken cancellationToken = default);
-
-    Task SetPinnedTimerOrderAsync(IReadOnlyList<Guid> todoIdsInOrder, CancellationToken cancellationToken = default);
-
-    Task PinTodoForTimerAsync(Guid todoId, CancellationToken cancellationToken = default);
-
-    Task UnpinTodoForTimerAsync(Guid todoId, CancellationToken cancellationToken = default);
 }

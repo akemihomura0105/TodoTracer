@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="TodoTracer.App.Controls.TodoInlineEditorPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+    <ScrollViewer
+        MaxHeight="420"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel
+            MinWidth="320"
+            MaxWidth="400"
+            Padding="4,0,12,4"
+            Spacing="10">
+            <TextBox x:Name="TitleBox" Header="标题" />
+            <TextBox
+                x:Name="DescBox"
+                AcceptsReturn="True"
+                Header="描述"
+                MinHeight="100"
+                TextWrapping="Wrap" />
+            <DatePicker x:Name="DuePicker" Header="截止日期（可选）" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ToggleButton x:Name="CompletedToggle" Content="已完成" />
+                <ToggleButton x:Name="ArchivedToggle" Content="已归档" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button
+                    Click="OnSave"
+                    Content="保存"
+                    Style="{StaticResource PrimaryAction}" />
+                <Button Click="OnDelete" Content="删除" />
+                <Button
+                    Click="OnClose"
+                    Content="关闭"
+                    Style="{StaticResource SidebarSecondaryButtonStyle}" />
+            </StackPanel>
+            <Border
+                Padding="12"
+                Background="{StaticResource AppCardBrush}"
+                CornerRadius="10">
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource MutedForegroundBrush}"
+                        Text="计时" />
+                    <TextBlock
+                        x:Name="InlineTimerStatus"
+                        FontSize="13"
+                        Foreground="{StaticResource MutedForegroundBrush}"
+                        Text="—"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        x:Name="InlineTimerTotalLine"
+                        FontSize="13"
+                        Foreground="{StaticResource PageTitleAccentBrush}"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        FontSize="13"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource MutedForegroundBrush}"
+                        Text="时间片段" />
+                    <ListView
+                        x:Name="InlineSegmentsList"
+                        MaxHeight="140"
+                        ItemContainerStyle="{StaticResource HudListViewItemStyle}"
+                        ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock
+                                    FontSize="12"
+                                    Foreground="{StaticResource MutedForegroundBrush}"
+                                    Text="{Binding}"
+                                    TextWrapping="WrapWholeWords" />
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+            <TextBlock
+                FontSize="13"
+                FontWeight="SemiBold"
+                Foreground="{StaticResource MutedForegroundBrush}"
+                Text="标签" />
+            <ItemsControl x:Name="TagChips">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border
+                            Margin="0,4,8,4"
+                            Padding="8,4"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Background="{StaticResource AppBorderBrush}"
+                            CornerRadius="6">
+                            <TextBlock FontSize="12" Text="{Binding}" />
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Click="OnAddTag" Content="添加标签…" />
+                <Button Click="OnRemoveTag" Content="移除标签…" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

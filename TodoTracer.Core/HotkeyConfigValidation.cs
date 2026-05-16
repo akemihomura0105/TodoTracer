@@ -13,6 +13,9 @@ public static class HotkeyConfigValidation
         var byKey = new Dictionary<(uint Mods, uint Vk), HotkeyAction>();
         foreach (var b in bindings)
         {
+            if (!HotkeyBindingHelpers.IsRegisterable(b))
+                continue;
+
             var mods = (uint)b.Modifiers & 0x000Fu;
             var key = (mods, b.VirtualKey);
             if (byKey.TryGetValue(key, out var previous))

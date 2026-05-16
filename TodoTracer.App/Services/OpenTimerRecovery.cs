@@ -25,7 +25,7 @@ public static class OpenTimerRecovery
             Title = "恢复计时",
             Content =
                 "检测到上次有一条未结束的计时段。你希望如何处理？\n\n" +
-                $"待办：{seg.Todo.Title}\n开始(UTC)：{seg.StartedAtUtc:O}",
+                $"待办：{seg.Todo.Title}\n开始(UTC)：{UtcDateTimeDisplay.FormatIsoSeconds(seg.StartedAtUtc)}",
             PrimaryButtonText = "结束于当前时间",
             SecondaryButtonText = "删除该段",
             CloseButtonText = "稍后处理",

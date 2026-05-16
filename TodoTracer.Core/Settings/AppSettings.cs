@@ -1,5 +1,3 @@
-using TodoTracer.Core;
-
 namespace TodoTracer.Core.Settings;
 
 public sealed record HotkeyBindingDto(
@@ -7,7 +5,12 @@ public sealed record HotkeyBindingDto(
     HotkeyAction Action,
     HotkeyModifiers Modifiers,
     uint VirtualKey,
-    Guid? QuickCreateProfileId);
+    Guid? QuickCreateProfileId,
+    Guid? TargetTodoId,
+    /// <summary>
+    /// 是否允许在应用处于后台时触发。为 null 表示配置来自旧版本：按动作沿用旧行为（仅「聚焦快速添加」默认 false）。
+    /// </summary>
+    bool? AllowBackground = null);
 
 [Flags]
 public enum HotkeyModifiers : uint
@@ -28,10 +31,6 @@ public sealed class AppSettings
 
     /// <summary>Last local calendar day (yyyy-MM-dd) when refresh ran successfully.</summary>
     public string? LastTodayRefreshLocalDate { get; set; }
-
-    public TimerCandidateMode TimerCandidateMode { get; set; } = TimerCandidateMode.TodayIncomplete;
-
-    public int RecentN { get; set; } = 5;
 
     public bool AutoStartTimerOnSwitch { get; set; } = true;
 

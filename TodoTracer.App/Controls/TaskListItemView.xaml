@@ -8,43 +8,60 @@
     xmlns:views="using:TodoTracer.App.Views"
     d:DataContext="{d:DesignInstance views:TodoItemVm}"
     mc:Ignorable="d">
+
     <Border
-        Padding="12,10"
+        x:Name="RootCard"
         Background="{StaticResource AppCardBrush}"
         CornerRadius="8">
-        <Grid ColumnSpacing="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <CheckBox
-                x:Name="CompleteCheck"
-                Grid.Column="0"
-                MinWidth="0"
-                Width="28"
-                Padding="0"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Center"
-                Checked="OnCompleteCheckToggled"
-                Unchecked="OnCompleteCheckToggled" />
-            <StackPanel
-                Grid.Column="1"
-                Margin="6,0,0,0"
-                VerticalAlignment="Center"
-                Spacing="2"
-                Tapped="OnTitleAreaTapped">
-                <TextBlock
-                    x:Name="TitleBlock"
-                    FontSize="15"
-                    Text="{x:Bind ViewModel.Title, Mode=OneWay}"
-                    TextTrimming="CharacterEllipsis"
-                    TextWrapping="NoWrap" />
-                <TextBlock
-                    FontSize="12"
-                    Foreground="{StaticResource MutedForegroundBrush}"
-                    Text="{x:Bind ViewModel.ListContext, Mode=OneWay}"
-                    TextTrimming="CharacterEllipsis" />
-            </StackPanel>
+        <Border.ContextFlyout>
+            <MenuFlyout x:Name="DeleteRowMenu">
+                <MenuFlyoutItem Click="OnDeleteMenuClick" Text="删除" />
+            </MenuFlyout>
+        </Border.ContextFlyout>
+        <Grid
+            x:Name="RootSurface"
+            Padding="12,10"
+            Background="Transparent">
+            <FlyoutBase.AttachedFlyout>
+                <Flyout
+                    x:Name="EditorFlyout"
+                    AreOpenCloseAnimationsEnabled="True"
+                    Placement="Bottom"
+                    ShowMode="Standard" />
+            </FlyoutBase.AttachedFlyout>
+            <Grid ColumnSpacing="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <CheckBox
+                    x:Name="CompleteCheck"
+                    Grid.Column="0"
+                    MinWidth="0"
+                    Width="28"
+                    Padding="0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center"
+                    Checked="OnCompleteCheckToggled"
+                    Unchecked="OnCompleteCheckToggled" />
+                <StackPanel
+                    Grid.Column="1"
+                    Margin="6,0,0,0"
+                    VerticalAlignment="Center"
+                    Spacing="2">
+                    <TextBlock
+                        x:Name="TitleBlock"
+                        FontSize="15"
+                        Text="{x:Bind ViewModel.Title, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap" />
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{StaticResource MutedForegroundBrush}"
+                        Text="{x:Bind ViewModel.ListContext, Mode=OneWay}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
         </Grid>
     </Border>
 </UserControl>

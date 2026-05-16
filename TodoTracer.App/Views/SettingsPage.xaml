@@ -9,7 +9,7 @@
     IsTabStop="True"
     PreviewKeyDown="OnPagePreviewKeyDown"
     Style="{StaticResource PageChromeStyle}">
-    <ScrollViewer Background="{StaticResource AppChromeBrush}">
+    <ScrollViewer Background="{StaticResource AppContentBrush}">
         <StackPanel Padding="20" Spacing="14" MaxWidth="720">
             <TextBlock FontSize="28" FontWeight="SemiBold" Text="设置" />
 
@@ -18,19 +18,17 @@
             <TimePicker x:Name="TodayTime" Header="触发时间（本地）" />
 
             <TextBlock Text="计时候选列表" Style="{StaticResource SubtitleTextBlockStyle}" />
-            <ComboBox x:Name="CandidateMode" Width="360">
-                <ComboBoxItem Content="今日未完成" Tag="today" />
-                <ComboBoxItem Content="最近 N 条" Tag="recent" />
-                <ComboBoxItem Content="固定队列" Tag="pinned" />
-            </ComboBox>
-            <NumberBox x:Name="RecentN" Header="RecentN" Minimum="1" Maximum="100" SpinButtonPlacementMode="Inline" />
+            <TextBlock
+                Text="切换计时待办与快捷键循环范围固定为：带有「今日」标签且未归档、未完成的待办（按排序与更新时间）。"
+                TextWrapping="Wrap"
+                Opacity="0.85" />
 
             <ToggleSwitch x:Name="AutoStartSwitch" Header="切换待办时自动开始计时" OnContent="是" OffContent="否" />
             <ToggleSwitch x:Name="AllowCompletedSwitch" Header="允许对已完成项启动计时" OnContent="是" OffContent="否" />
 
             <TextBlock Text="全局快捷键" Style="{StaticResource SubtitleTextBlockStyle}" />
             <TextBlock
-                Text="点击「录制」后按下组合键（需至少包含 Ctrl / Shift / Alt / Win 之一）。若多条动作使用相同组合，保存时会提示冲突。"
+                Text="「计时书签 1～5」可先选择目标待办再点「录制」绑定快捷键；按下后不打开主窗口，仅显示系统通知（若系统禁用通知则可能看不到提示）。"
                 TextWrapping="Wrap"
                 Opacity="0.85" />
             <InfoBar

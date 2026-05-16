@@ -60,7 +60,7 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
                         bindings.Count != 0
                             ? bindings[0]
                             : new HotkeyBindingDto(Guid.Empty, HotkeyAction.ActivateMainWindow,
-                                HotkeyModifiers.None, 0, null),
+                                HotkeyModifiers.None, 0, null, null),
                         unchecked((int)0x80004003))]); // E_POINTER 占位：窗口句柄未就绪
 
             // 备份当前已注册映射（id -> binding），用于失败回滚
@@ -73,7 +73,7 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
             _nextId = 1;
 
             var failures = new List<HotkeyRegistrationFailure>();
-            foreach (var binding in bindings)
+            foreach (var binding in bindings.Where(HotkeyBindingHelpers.IsRegisterable))
             {
                 var mods = (uint)binding.Modifiers & 0x000F;
                 var id = _nextId++;
@@ -144,6 +144,13 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
             var id = (int)wParam;
             if (_idToBinding.TryGetValue(id, out var binding))
             {
+                if (!HotkeyBindingHelpers.GetEffectiveAllowBackground(binding))
+                {
+                    var fg = GetForegroundWindow();
+                    if (fg == 0 || (fg != hWnd && !IsChild(hWnd, fg)))
+                        return DefSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData);
+                }
+
                 HotkeyInvoked?.Invoke(this, new HotkeyInvokedEventArgs(binding));
                 return 0;
             }
@@ -175,4 +182,10 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(nint hWnd, int id);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsChild(nint hWndParent, nint hWnd);
 }

@@ -15,6 +15,7 @@ public sealed class SmartListEditorDialog : ContentDialog
     private readonly ListView _tags = new()
     {
         SelectionMode = ListViewSelectionMode.Multiple,
+        DisplayMemberPath = nameof(TagDto.DisplayName),
         MinHeight = 220,
         MinWidth = 320
     };

@@ -34,6 +34,8 @@ public partial class App : Application
         _host = AppHost.Build();
         await _host.InitializeAsync();
 
+        AppNotificationToast.TryEnsureRegistered();
+
         _mainWindow = new MainWindow(_host);
         _mainWindow.Activate();
 

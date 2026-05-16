@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using TodoTracer.App.Hosting;
 using TodoTracer.Core.Services;
@@ -17,7 +18,8 @@ public sealed partial class QuickCreateWindow : Window
         _host = host;
         InitializeComponent();
         Title = "TodoTracer · 快速创建";
-        ExtendsContentIntoTitleBar = true;
+
+        LayoutRoot.Loaded += OnLayoutRootLoaded;
 
         Activated += (_, args) =>
         {
@@ -26,6 +28,19 @@ public sealed partial class QuickCreateWindow : Window
 
             _ = TitleBox.Focus(FocusState.Programmatic);
         };
+    }
+
+    private void OnLayoutRootLoaded(object sender, RoutedEventArgs e)
+    {
+        LayoutRoot.Loaded -= OnLayoutRootLoaded;
+        try
+        {
+            TitleBarChrome.ApplyDark(this, LayoutRoot);
+        }
+        catch
+        {
+            // best-effort
+        }
     }
 
     public void Show(Window owner)
