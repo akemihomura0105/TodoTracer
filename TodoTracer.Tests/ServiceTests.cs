@@ -501,7 +501,7 @@ public sealed class HotkeyConfigValidationTests
         var list = new List<HotkeyBindingDto>
         {
             new(Guid.NewGuid(), HotkeyAction.ActivateMainWindow, HotkeyModifiers.Control, 0x54, null, null),
-            new(Guid.NewGuid(), HotkeyAction.QuickCreateTodo, HotkeyModifiers.Control, 0x54, null, null),
+            new(Guid.NewGuid(), HotkeyAction.TimerStartPause, HotkeyModifiers.Control, 0x54, null, null),
         };
         var c = HotkeyConfigValidation.FindModifierKeyConflicts(list);
         Assert.Single(c);

@@ -10,6 +10,7 @@ using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using TodoTracer.App.Hosting;
 using TodoTracer.App.Services;
 using TodoTracer.App.Views;
@@ -20,6 +21,7 @@ using TodoTracer.Core.Services;
 using TodoTracer.Core.Settings;
 using TodoTracer.Infrastructure.Windows;
 using Windows.Graphics;
+using Windows.System;
 using WinRT.Interop;
 
 namespace TodoTracer.App;
@@ -46,8 +48,8 @@ public sealed partial class MainWindow : Window
     private readonly IActiveTimerService _activeTimer;
     private readonly IClock _clock;
     private DispatcherQueueTimer? _activeTimerUiTick;
-    private QuickCreateWindow? _quickCreate;
     private nint _hwnd;
+    private readonly SemaphoreSlim _globalHotkeyApplyLock = new(1, 1);
 
     // Ctrl+Tab（及 Ctrl+Shift+Tab）计时候选：仅TeachingTip 内高亮预览，待 Ctrl 与 Tab 均物理释放后再提交 SwitchToTodo。
     private const int VkControl = 0x11;
@@ -78,6 +80,7 @@ public sealed partial class MainWindow : Window
             _activeTimerUiTick?.Stop();
             StopTimerCandidateChordPoll();
             _timerCandidateChordGate.Dispose();
+            _globalHotkeyApplyLock.Dispose();
 
             _host.GetRequiredService<ITodayRefreshScheduler>().Stop();
             if (_host.GetRequiredService<ITodayRefreshScheduler>() is IDisposable d1)
@@ -94,6 +97,19 @@ public sealed partial class MainWindow : Window
         TimerCandidateSwitcherTip.Closed += OnTimerCandidateSwitcherTipClosed;
 
         TimerCandidateSwitcherListView.ItemsSource = _timerCandidateSwitcherItems;
+    }
+
+    /// <summary>应用内 Ctrl+N：聚焦当前列表页底部快速添加（不注册全局热键）。</summary>
+    private void OnRootShellPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.N)
+            return;
+        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkControl))
+            return;
+        if (ContentFrame.Content is not IQuickAddFocusTarget target)
+            return;
+        if (target.TryFocusQuickAdd())
+            e.Handled = true;
     }
 
     private void ApplyTitleBarChrome()
@@ -216,6 +232,7 @@ public sealed partial class MainWindow : Window
         if (_hwnd == 0)
             return;
 
+        await _globalHotkeyApplyLock.WaitAsync().ConfigureAwait(true);
         try
         {
             var mgr = _host.GetRequiredService<IGlobalHotkeyManager>();
@@ -224,7 +241,9 @@ public sealed partial class MainWindow : Window
 
             var settings = await _host.GetRequiredService<IAppSettingsService>().GetAsync();
             var bindings = AppSettingsHotkeyResolver.GetEffectiveHotkeys(settings).ToList();
-            _ = mgr.ApplyBindings(bindings);
+            var applyResult = mgr.ApplyBindings(bindings);
+            NotifyGlobalHotkeyRegistrationFailedIfNeeded(applyResult);
+
             mgr.HotkeyInvoked -= OnHotkeyInvoked;
             mgr.HotkeyInvoked += OnHotkeyInvoked;
         }
@@ -232,6 +251,27 @@ public sealed partial class MainWindow : Window
         {
             // global hotkeys are best-effort
         }
+        finally
+        {
+            _globalHotkeyApplyLock.Release();
+        }
+    }
+
+    private static void NotifyGlobalHotkeyRegistrationFailedIfNeeded(HotkeyApplyResult result)
+    {
+        if (result.Ok)
+            return;
+
+        var lines = result.Failures.Select(f =>
+            $"• {HotkeyLocalization.ActionDisplayName(f.Binding.Action)}：" +
+            $"{HotkeyFormatter.Format(f.Binding.Modifiers, f.Binding.VirtualKey)} — {HotkeyWin32Error.Describe(f.Win32ErrorCode)}");
+
+        AppNotificationToast.Show(
+            "TodoTracer",
+            "全局快捷键注册失败，以下组合未被系统接受（可能被其他程序占用）。请尝试更换组合或在设置中保存并查看详细错误：" +
+            Environment.NewLine +
+            string.Join(Environment.NewLine, lines),
+            "TodoTracer.GlobalHotkeyRegister");
     }
 
     private void OnHotkeyInvoked(object? sender, HotkeyInvokedEventArgs e)
@@ -255,22 +295,6 @@ public sealed partial class MainWindow : Window
             case HotkeyAction.ActivateMainWindow:
                 activation.ActivateOrMinimizeIfForeground(hwnd);
                 break;
-
-            case HotkeyAction.QuickCreateTodo:
-            {
-                _quickCreate ??= new QuickCreateWindow(_host);
-                _quickCreate.Show(this);
-                activation.Activate(WindowNative.GetWindowHandle(_quickCreate));
-                break;
-            }
-
-            case HotkeyAction.FocusQuickAdd:
-            {
-                activation.Activate(hwnd);
-                if (!TryFocusQuickAddOnCurrentPage())
-                    AppNotificationToast.Show("TodoTracer", "当前页面没有快速添加栏");
-                break;
-            }
 
             case HotkeyAction.TimerStartPause:
             {
@@ -299,9 +323,6 @@ public sealed partial class MainWindow : Window
             }
         }
     }
-
-    private bool TryFocusQuickAddOnCurrentPage() =>
-        ContentFrame.Content is IQuickAddFocusTarget q && q.TryFocusQuickAdd();
 
     private async Task HandleTimerBookmarkHotkeyAsync(HotkeyBindingDto binding)
     {
@@ -551,16 +572,22 @@ public sealed partial class MainWindow : Window
         if (_hwnd == 0)
             return;
 
+        await _globalHotkeyApplyLock.WaitAsync().ConfigureAwait(true);
         try
         {
             var mgr = _host.GetRequiredService<IGlobalHotkeyManager>();
             var settings = await _host.GetRequiredService<IAppSettingsService>().GetAsync();
             var bindings = AppSettingsHotkeyResolver.GetEffectiveHotkeys(settings).ToList();
-            _ = mgr.ApplyBindings(bindings);
+            var applyResult = mgr.ApplyBindings(bindings);
+            NotifyGlobalHotkeyRegistrationFailedIfNeeded(applyResult);
         }
         catch
         {
             // best-effort
+        }
+        finally
+        {
+            _globalHotkeyApplyLock.Release();
         }
     }
 

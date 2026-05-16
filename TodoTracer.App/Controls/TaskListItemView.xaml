@@ -43,6 +43,7 @@
                     HorizontalAlignment="Left"
                     VerticalAlignment="Center"
                     Checked="OnCompleteCheckToggled"
+                    IsTabStop="False"
                     Unchecked="OnCompleteCheckToggled" />
                 <StackPanel
                     Grid.Column="1"

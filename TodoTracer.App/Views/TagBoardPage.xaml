@@ -23,7 +23,7 @@
         </StackPanel>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Padding="28,0,32,16" Spacing="10">
+            <StackPanel Padding="28,0,32,24" Spacing="10">
                 <ItemsControl x:Name="ActiveList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="views:TodoItemVm">
@@ -40,7 +40,8 @@
                     x:Name="CompletedExpander"
                     HorizontalAlignment="Stretch"
                     HorizontalContentAlignment="Stretch"
-                    IsExpanded="True">
+                    IsExpanded="True"
+                    IsTabStop="False">
                     <Expander.Header>
                         <Border
                             HorizontalAlignment="Left"

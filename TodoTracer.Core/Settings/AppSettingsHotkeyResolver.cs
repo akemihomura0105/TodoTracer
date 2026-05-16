@@ -23,10 +23,6 @@ public static class AppSettingsHotkeyResolver
     [
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.ActivateMainWindow,
             HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x51, null, null, true),
-        new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.QuickCreateTodo,
-            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x4E, null, null, true),
-        new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.FocusQuickAdd,
-            HotkeyModifiers.Control, 0x4E, null, null, false),
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerStartPause,
             HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x20, null, null, true),
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerNextTodo,

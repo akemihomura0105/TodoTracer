@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using TodoTracer.Core;
 using TodoTracer.Core.Services;
@@ -80,6 +81,8 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
                 if (!RegisterHotKey(_hwnd, id, mods, binding.VirtualKey))
                 {
                     var err = Marshal.GetLastWin32Error();
+                    Trace.WriteLine(
+                        $"[GlobalHotkeyManager] RegisterHotKey 失败：Action={binding.Action}, Modifiers=0x{(uint)binding.Modifiers:X}, Vk=0x{binding.VirtualKey:X2}, Id={id}, Win32={err}");
                     failures.Add(new HotkeyRegistrationFailure(binding, err));
                 }
                 else

@@ -36,7 +36,17 @@ public sealed class StatisticsService(IDbContextFactory<TodoTracerDbContext> dbF
         var tz = clock.LocalTimeZone;
         var nowUtc = clock.UtcNow;
 
-        var segments = await db.TimeSegments.AsNoTracking().Include(x => x.Todo).ToListAsync(cancellationToken);
+        // 仅拉取「按段开始时间」可能落入本地 [fromInclusive, toInclusive] 的片段，避免全表 ToList 导致内存爆掉/统计页崩溃。
+        // 使用本地日界对应的 UTC 区间并加少量缓冲，覆盖夏令时与边界时刻。
+        var localStart = DateTime.SpecifyKind(fromInclusive.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        var localEndExclusive = DateTime.SpecifyKind(toInclusive.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        var utcStart = TimeZoneInfo.ConvertTimeToUtc(localStart, tz).Subtract(TimeSpan.FromDays(3));
+        var utcEndExclusive = TimeZoneInfo.ConvertTimeToUtc(localEndExclusive, tz).Add(TimeSpan.FromDays(3));
+
+        var segments = await db.TimeSegments.AsNoTracking()
+            .Include(x => x.Todo)
+            .Where(s => s.StartedAtUtc >= utcStart && s.StartedAtUtc < utcEndExclusive)
+            .ToListAsync(cancellationToken);
 
         var totals = new Dictionary<Guid, (string Title, TimeSpan Total)>();
 
@@ -53,7 +63,8 @@ public sealed class StatisticsService(IDbContextFactory<TodoTracerDbContext> dbF
 
             if (!totals.TryGetValue(segment.TodoId, out var row))
             {
-                row = (segment.Todo.Title, TimeSpan.Zero);
+                var title = segment.Todo?.Title ?? "";
+                row = (title, TimeSpan.Zero);
             }
 
             row.Total += duration;

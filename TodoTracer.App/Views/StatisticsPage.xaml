@@ -33,41 +33,123 @@
 
             <ToggleButton x:Name="DescToggle" Content="降序" IsChecked="True" />
 
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <RadioButton
+                    x:Name="ViewListRadio"
+                    Checked="OnStatsViewModeChanged"
+                    Content="列表"
+                    GroupName="StatsViewMode"
+                    IsChecked="True" />
+                <RadioButton
+                    x:Name="ViewPieRadio"
+                    Checked="OnStatsViewModeChanged"
+                    Content="饼图"
+                    GroupName="StatsViewMode" />
+            </StackPanel>
+
             <Button
                 Click="OnRefresh"
                 Content="刷新"
                 Style="{StaticResource SidebarPrimaryButtonStyle}" />
         </StackPanel>
 
-        <ListView
-            x:Name="StatsList"
-            Grid.Row="2"
-            ItemContainerStyle="{StaticResource HudListViewItemStyle}">
-            <ListView.ItemTemplate>
-                <DataTemplate>
-                    <Border
-                        Padding="14,12"
-                        Background="{StaticResource AppCardBrush}"
-                        CornerRadius="8">
-                        <Grid ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock
-                                VerticalAlignment="Center"
-                                Text="{Binding Title}"
-                                TextTrimming="CharacterEllipsis" />
-                            <TextBlock
-                                Grid.Column="1"
-                                VerticalAlignment="Center"
-                                FontWeight="SemiBold"
-                                Foreground="{StaticResource PageTitleAccentBrush}"
-                                Text="{Binding DurationText}" />
-                        </Grid>
-                    </Border>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+        <Grid Grid.Row="2">
+            <ListView
+                x:Name="StatsList"
+                ItemContainerStyle="{StaticResource HudListViewItemStyle}"
+                Visibility="Visible">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Border
+                            Padding="14,12"
+                            Background="{StaticResource AppCardBrush}"
+                            CornerRadius="8">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Text="{Binding Title}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    FontWeight="SemiBold"
+                                    Foreground="{StaticResource PageTitleAccentBrush}"
+                                    Text="{Binding DurationText}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <Grid x:Name="PieRoot" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Viewbox
+                    x:Name="PieChartHost"
+                    MaxWidth="320"
+                    MaxHeight="320"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top">
+                    <Canvas x:Name="PieCanvas" Width="280" Height="280" />
+                </Viewbox>
+
+                <ScrollViewer
+                    x:Name="PieLegendScroll"
+                    Grid.Column="1"
+                    Margin="24,0,0,0"
+                    VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="PieLegend">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border
+                                    Margin="0,0,0,8"
+                                    Padding="14,12"
+                                    Background="{StaticResource AppCardBrush}"
+                                    CornerRadius="8">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border
+                                            Width="12"
+                                            Height="12"
+                                            VerticalAlignment="Center"
+                                            Background="{Binding Swatch}"
+                                            CornerRadius="2" />
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock
+                                                FontWeight="SemiBold"
+                                                Text="{Binding Headline}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                FontSize="12"
+                                                Foreground="{StaticResource MutedForegroundBrush}"
+                                                Text="{Binding DurationText}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock
+                    x:Name="PieEmptyHint"
+                    Grid.ColumnSpan="2"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Foreground="{StaticResource MutedForegroundBrush}"
+                    Text="暂无计时数据"
+                    Visibility="Collapsed" />
+            </Grid>
+        </Grid>
     </Grid>
 </Page>

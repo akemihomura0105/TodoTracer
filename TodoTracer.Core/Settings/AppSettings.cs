@@ -8,7 +8,7 @@ public sealed record HotkeyBindingDto(
     Guid? QuickCreateProfileId,
     Guid? TargetTodoId,
     /// <summary>
-    /// 是否允许在应用处于后台时触发。为 null 表示配置来自旧版本：按动作沿用旧行为（仅「聚焦快速添加」默认 false）。
+    /// 是否允许在应用处于后台时触发。为 null 表示配置来自旧版本：按动作沿用旧行为（已移除的「聚焦快速添加」默认 false）。
     /// </summary>
     bool? AllowBackground = null);
 

@@ -20,6 +20,45 @@ public sealed class HotkeyBindingHelpersTests
     }
 
     [Fact]
+    public void FocusQuickAdd_binding_is_never_registerable_even_with_valid_key()
+    {
+        var b = new HotkeyBindingDto(
+            Guid.NewGuid(),
+            HotkeyAction.FocusQuickAdd,
+            HotkeyModifiers.Control,
+            0x4E,
+            null,
+            null);
+        Assert.False(HotkeyBindingHelpers.IsRegisterable(b));
+    }
+
+    [Fact]
+    public void QuickCreateTodo_binding_is_never_registerable_even_with_valid_key()
+    {
+        var b = new HotkeyBindingDto(
+            Guid.NewGuid(),
+            HotkeyAction.QuickCreateTodo,
+            HotkeyModifiers.Control | HotkeyModifiers.Shift,
+            0x4E,
+            null,
+            null);
+        Assert.False(HotkeyBindingHelpers.IsRegisterable(b));
+    }
+
+    [Fact]
+    public void TimerBookmark1_with_Ctrl_Alt_digit1_is_registerable()
+    {
+        var b = new HotkeyBindingDto(
+            Guid.NewGuid(),
+            HotkeyAction.TimerBookmark1,
+            HotkeyModifiers.Control | HotkeyModifiers.Alt,
+            0x31,
+            null,
+            Guid.NewGuid());
+        Assert.True(HotkeyBindingHelpers.IsRegisterable(b));
+    }
+
+    [Fact]
     public void TimerStartPause_with_key_is_registerable()
     {
         var b = new HotkeyBindingDto(

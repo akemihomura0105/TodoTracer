@@ -8,7 +8,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid>
+    <Grid PreviewKeyDown="OnRootShellPreviewKeyDown">
         <NavigationView
             x:Name="RootNavigation"
             Background="{StaticResource AppChromeBrush}"
@@ -22,9 +22,11 @@
             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#252528" />
 
             <!-- WinUI 3 / WASDK：generic.xaml 无 DefaultNavigationViewItemStyle；使用 TargetType 隐式样式覆盖属性即可保留默认模板 -->
+            <!-- 键盘导航仍以鼠标/讲述人可用；侧栏项不参与 Tab 序，减少误入 -->
             <Style TargetType="NavigationViewItem">
                 <Setter Property="MinHeight" Value="44" />
                 <Setter Property="FontSize" Value="16" />
+                <Setter Property="IsTabStop" Value="False" />
             </Style>
 
             <Style TargetType="FontIcon">
@@ -102,7 +104,8 @@
                             HorizontalContentAlignment="Left"
                             Background="Transparent"
                             BorderThickness="0"
-                            Click="OnActiveTimerPickTodo">
+                            Click="OnActiveTimerPickTodo"
+                            IsTabStop="False">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock
                                     x:Name="ActiveTimerTitleText"
@@ -133,6 +136,7 @@
                         VerticalAlignment="Center"
                         Click="OnActiveTimerToggle"
                         Content="开始"
+                        IsTabStop="False"
                         Style="{StaticResource PrimaryAction}" />
                     <Button
                         x:Name="ActiveTimerStopButton"
@@ -142,6 +146,7 @@
                         Click="OnActiveTimerStop"
                         Content="停止"
                         IsEnabled="False"
+                        IsTabStop="False"
                         Style="{StaticResource SidebarSecondaryButtonStyle}" />
                 </Grid>
             </Border>
@@ -166,6 +171,7 @@
                     x:Name="TimerCandidateSwitcherListView"
                     MaxHeight="360"
                     IsItemClickEnabled="False"
+                    IsTabStop="False"
                     SelectionMode="Single"
                     ScrollViewer.VerticalScrollBarVisibility="Auto">
                     <ListView.ItemContainerTransitions>
@@ -174,6 +180,7 @@
                     <ListView.ItemContainerStyle>
                         <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
                             <Setter Property="MinHeight" Value="36" />
+                            <Setter Property="IsTabStop" Value="False" />
                             <Setter Property="Padding" Value="4,2" />
                         </Style>
                     </ListView.ItemContainerStyle>

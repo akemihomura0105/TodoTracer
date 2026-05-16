@@ -30,6 +30,8 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        /* tunnel + handledEventsToo：焦点在 ScrollViewer/按钮等子控件时仍能录制，且与 RegisterHotKey 的 VK 对齐 */
+        AddHandler(UIElement.PreviewKeyDownEvent, (KeyEventHandler)OnPagePreviewKeyDown, true);
         Loaded += (_, _) => _ = LoadAsync();
     }
 
@@ -372,7 +374,14 @@ public sealed partial class SettingsPage : Page
         var quick = prev?.QuickCreateProfileId;
         var targetTodo = HotkeyActions.IsTimerBookmark(action) ? prev?.TargetTodoId : null;
         var allowBg = prev?.AllowBackground;
-        row.Binding = new HotkeyBindingDto(prevId, action, mods, (uint)e.Key, quick, targetTodo, allowBg);
+        row.Binding = new HotkeyBindingDto(
+            prevId,
+            action,
+            mods,
+            HotkeyRecordingWinUiVirtualKey.ToRegisterVirtualKey(e.Key),
+            quick,
+            targetTodo,
+            allowBg);
         UpdateHotkeyDisplay(action);
 
         _recordingAction = null;
@@ -382,12 +391,19 @@ public sealed partial class SettingsPage : Page
 
     private async void OnSave(object sender, RoutedEventArgs e)
     {
+        var existing = await SettingsSvc.GetAsync();
+
         var hotkeyList = _hotkeyRows.Values
             .Where(r => r.Binding != null)
             .Select(r => r.Binding!)
             .ToList();
 
-        var dup = HotkeyConfigValidation.FindModifierKeyConflicts(hotkeyList);
+        var preserved = existing.Hotkeys
+            .Where(b => !HotkeyActions.SupportsGlobalHotkeyConfigurable(b.Action))
+            .ToList();
+        var mergedHotkeys = hotkeyList.Concat(preserved).ToList();
+
+        var dup = HotkeyConfigValidation.FindModifierKeyConflicts(mergedHotkeys);
         if (dup.Count > 0)
         {
             await ShowMessageAsync("快捷键冲突", string.Join(Environment.NewLine, dup));
@@ -409,7 +425,7 @@ public sealed partial class SettingsPage : Page
         }
 
         var mgr = App.CurrentHost.GetRequiredService<IGlobalHotkeyManager>();
-        var applyResult = mgr.ApplyBindings(hotkeyList);
+        var applyResult = mgr.ApplyBindings(mergedHotkeys);
         if (!applyResult.Ok)
         {
             var msg = string.Join(
@@ -425,21 +441,20 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        var s = await SettingsSvc.GetAsync();
-        s.TodayRefreshEnabled = TodayEnabled.IsOn;
-        s.TodayRefreshTime = TimeOnly.FromTimeSpan(TodayTime.Time);
-        s.AutoStartTimerOnSwitch = AutoStartSwitch.IsOn;
-        s.AllowTimerOnCompletedTodos = AllowCompletedSwitch.IsOn;
+        existing.TodayRefreshEnabled = TodayEnabled.IsOn;
+        existing.TodayRefreshTime = TimeOnly.FromTimeSpan(TodayTime.Time);
+        existing.AutoStartTimerOnSwitch = AutoStartSwitch.IsOn;
+        existing.AllowTimerOnCompletedTodos = AllowCompletedSwitch.IsOn;
 
-        s.TodayDisplayName = TodayName.Text.Trim();
-        s.InboxDisplayName = InboxName.Text.Trim();
+        existing.TodayDisplayName = TodayName.Text.Trim();
+        existing.InboxDisplayName = InboxName.Text.Trim();
 
-        s.Hotkeys = hotkeyList;
-        s.HotkeysUserCustomized = true;
+        existing.Hotkeys = mergedHotkeys;
+        existing.HotkeysUserCustomized = true;
 
-        await SettingsSvc.SaveAsync(s);
+        await SettingsSvc.SaveAsync(existing);
 
-        await ApplyReservedDisplayNamesAsync(s);
+        await ApplyReservedDisplayNamesAsync(existing);
 
         await mw.RefreshHotkeysFromSettingsAsync();
 

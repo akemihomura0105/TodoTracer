@@ -29,7 +29,7 @@
             </Grid.ColumnDefinitions>
 
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Padding="28,0,16,16" Spacing="10">
+                <StackPanel Padding="28,0,16,24" Spacing="10">
                     <ItemsControl x:Name="ActiveList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="views:TodoItemVm">
@@ -46,7 +46,8 @@
                         x:Name="CompletedExpander"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch"
-                        IsExpanded="True">
+                        IsExpanded="True"
+                        IsTabStop="False">
                         <Expander.Header>
                             <Border
                                 HorizontalAlignment="Left"
@@ -92,7 +93,7 @@
 
             <Border
                 Grid.Column="1"
-                Margin="8,0,28,16"
+                Margin="8,0,28,24"
                 Padding="14,12"
                 VerticalAlignment="Stretch"
                 Background="{StaticResource AppCardBrush}"
@@ -122,6 +123,7 @@
                             <ListView
                                 x:Name="CandidateList"
                                 IsItemClickEnabled="True"
+                                IsTabStop="False"
                                 ItemClick="OnCandidateItemClick"
                                 SelectionMode="None">
                                 <ListView.ItemContainerStyle>
@@ -129,6 +131,7 @@
                                         <Setter Property="Padding" Value="0" />
                                         <Setter Property="Margin" Value="0,0,0,8" />
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="IsTabStop" Value="False" />
                                         <Setter Property="MinHeight" Value="0" />
                                     </Style>
                                 </ListView.ItemContainerStyle>
@@ -173,5 +176,6 @@
             Grid.Row="2"
             Margin="28,0,32,24"
             Submit="OnQuickAddSubmit" />
+
     </Grid>
 </Page>
