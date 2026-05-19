@@ -132,7 +132,7 @@ public sealed partial class TodoInlineEditorPanel : UserControl
 
     private async void OnAddTag(object sender, RoutedEventArgs e)
     {
-        var tags = (await Queries.GetTagsAsync()).Where(t => t.Kind == TagKind.Custom).ToList();
+        var tags = (await Queries.GetTagsAsync()).Where(t => t.Kind != TagKind.FallbackInbox).ToList();
         var picker = new ComboBox { ItemsSource = tags, DisplayMemberPath = "DisplayName", MinWidth = 280 };
         var dlg = new ContentDialog
         {

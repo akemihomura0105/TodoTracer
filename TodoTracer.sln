@@ -11,6 +11,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TodoTracer.Infrastructure",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TodoTracer.Tests", "TodoTracer.Tests\TodoTracer.Tests.csproj", "{6EE880D2-76F9-41DD-B35B-333976A480E8}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{07C2787E-EAC7-C090-1BA3-A61EC2A24D84}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TodoTracer.AssetGen", "tools\TodoTracer.AssetGen\TodoTracer.AssetGen.csproj", "{886BA620-1DA8-4973-AA8C-00A11F133A08}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -69,8 +73,23 @@ Global
 		{6EE880D2-76F9-41DD-B35B-333976A480E8}.Release|x64.Build.0 = Release|Any CPU
 		{6EE880D2-76F9-41DD-B35B-333976A480E8}.Release|x86.ActiveCfg = Release|Any CPU
 		{6EE880D2-76F9-41DD-B35B-333976A480E8}.Release|x86.Build.0 = Release|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Debug|x64.Build.0 = Debug|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Debug|x86.Build.0 = Debug|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Release|Any CPU.Build.0 = Release|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Release|x64.ActiveCfg = Release|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Release|x64.Build.0 = Release|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Release|x86.ActiveCfg = Release|Any CPU
+		{886BA620-1DA8-4973-AA8C-00A11F133A08}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{886BA620-1DA8-4973-AA8C-00A11F133A08} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 EndGlobal

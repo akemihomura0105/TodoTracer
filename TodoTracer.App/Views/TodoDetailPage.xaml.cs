@@ -94,7 +94,7 @@ public sealed partial class TodoDetailPage : Page
 
     private async void OnAddTag(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
-        var tags = (await Queries.GetTagsAsync()).Where(t => t.Kind == TagKind.Custom).ToList();
+        var tags = (await Queries.GetTagsAsync()).Where(t => t.Kind != TagKind.FallbackInbox).ToList();
         var picker = new ComboBox { ItemsSource = tags, DisplayMemberPath = "DisplayName", MinWidth = 320 };
         var dlg = new ContentDialog
         {

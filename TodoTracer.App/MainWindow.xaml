@@ -64,6 +64,14 @@
                     <SymbolIcon Symbol="Home" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
+            <NavigationViewItem
+                x:Name="ResidentNavItem"
+                Content="常驻"
+                Tag="resident">
+                <NavigationViewItem.Icon>
+                    <SymbolIcon Symbol="Pin" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
             <NavigationViewItem Content="今日" Tag="today">
                 <NavigationViewItem.Icon>
                     <SymbolIcon Symbol="CalendarDay" />
@@ -196,11 +204,7 @@
                         <TransitionCollection />
                     </ListView.ItemContainerTransitions>
                     <ListView.ItemContainerStyle>
-                        <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
-                            <Setter Property="MinHeight" Value="36" />
-                            <Setter Property="IsTabStop" Value="False" />
-                            <Setter Property="Padding" Value="4,2" />
-                        </Style>
+                        <Style BasedOn="{StaticResource TimerCandidatePickerListViewItemStyle}" TargetType="ListViewItem" />
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="dtos:TimerCandidateDto">

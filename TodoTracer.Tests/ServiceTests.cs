@@ -103,7 +103,9 @@ public sealed class TodayRefreshTests
         }
 
         var factory = new DbFactory(options);
-        var settingsSvc = new AppSettingsService(factory);
+        var anchorDb = Path.Combine(Path.GetTempPath(), "TodoTracer.Tests", Guid.NewGuid().ToString("N"), "data.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(anchorDb)!);
+        var settingsSvc = new AppSettingsService(anchorDb);
         var cfg = await settingsSvc.GetAsync();
         cfg.TodayRefreshEnabled = true;
         cfg.TodayRefreshTime = new TimeOnly(0, 0);
@@ -216,6 +218,7 @@ public sealed class TodoCommandCreateTests
             await ctx.Database.EnsureCreatedAsync();
             inboxId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.Resident, DisplayName = "常驻" });
             customId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "摸鱼" });
             await ctx.SaveChangesAsync();
@@ -253,6 +256,7 @@ public sealed class TodoCommandCreateTests
             await ctx.Database.EnsureCreatedAsync();
             inboxId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.Resident, DisplayName = "常驻" });
             await ctx.SaveChangesAsync();
         }
 
@@ -297,6 +301,7 @@ public sealed class InboxRepairTests
             await ctx.Database.EnsureCreatedAsync();
             inboxId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.Resident, DisplayName = "常驻" });
             customId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "x" });
 
@@ -338,6 +343,7 @@ public sealed class InboxRepairTests
             await ctx.Database.EnsureCreatedAsync();
             inboxId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.Resident, DisplayName = "常驻" });
             customId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "done-tag" });
 
@@ -394,6 +400,7 @@ public sealed class TagDeletionTests
             await ctx.Database.EnsureCreatedAsync();
             inboxId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = Guid.NewGuid(), Kind = TagKind.Resident, DisplayName = "常驻" });
             customId = Guid.NewGuid();
             ctx.Tags.Add(new Tag { Id = customId, Kind = TagKind.Custom, DisplayName = "项目A" });
 
@@ -488,6 +495,241 @@ public sealed class TagDeletionTests
     }
 
     private sealed class DbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
+    {
+        public TodoTracerDbContext CreateDbContext() => new(options);
+    }
+}
+
+/// <summary>
+/// 「常驻」保留标签：收件箱语义、今日兜底与启动修复的一致性。
+/// </summary>
+public sealed class ResidentTagBehaviorTests
+{
+    [Fact]
+    public async Task QueryInbox_skips_any_todo_with_resident_tag()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid residentId;
+        Guid todoParkedId;
+        Guid todoInboxId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            residentId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = residentId, Kind = TagKind.Resident, DisplayName = "常驻" });
+
+            todoParkedId = Guid.NewGuid();
+            todoInboxId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoParkedId, Title = "驻", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.Todos.Add(new Todo { Id = todoInboxId, Title = "箱", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoParkedId, TagId = inboxId });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoParkedId, TagId = residentId });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoInboxId, TagId = inboxId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new ResidentDbFactory(options);
+        var registry = new TagRegistry(factory);
+        var q = new TodoQueryService(factory, registry);
+
+        var rows = await q.QueryInboxAsync();
+        Assert.Single(rows);
+        Assert.Equal(todoInboxId, rows[0].Id);
+    }
+
+    [Fact]
+    public async Task Repair_skips_resident_only_incomplete_todos()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid residentId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            residentId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = residentId, Kind = TagKind.Resident, DisplayName = "常驻" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoId, Title = "r", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = residentId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new ResidentDbFactory(options);
+        var registry = new TagRegistry(factory);
+        await DatabaseStartup.RepairIncompleteTodosMissingInboxAsync(factory, registry);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Single(tagIds);
+            Assert.Equal(residentId, tagIds[0]);
+        }
+    }
+
+    [Fact]
+    public async Task Create_with_initial_resident_does_not_add_inbox()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid residentId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            residentId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = residentId, Kind = TagKind.Resident, DisplayName = "常驻" });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new ResidentDbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+
+        var todoId = await cmds.CreateTodoAsync("x", null, [residentId]);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Single(tagIds);
+            Assert.Equal(residentId, tagIds[0]);
+        }
+    }
+
+    [Fact]
+    public async Task Add_resident_to_inbox_todo_removes_inbox_tag()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid inboxId;
+        Guid residentId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            inboxId = Guid.NewGuid();
+            residentId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = residentId, Kind = TagKind.Resident, DisplayName = "常驻" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoId, Title = "a", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = inboxId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new ResidentDbFactory(options);
+        var registry = new TagRegistry(factory);
+        var cmds = new TodoCommandService(factory, registry);
+        await cmds.AddTagToTodoAsync(todoId, residentId);
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.Single(tagIds);
+            Assert.Equal(residentId, tagIds[0]);
+        }
+    }
+
+    [Fact]
+    public async Task Today_refresh_keeps_only_resident_when_today_cleared()
+    {
+        await using var conn = new SqliteConnection("DataSource=:memory:");
+        await conn.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<TodoTracerDbContext>()
+            .UseSqlite(conn)
+            .Options;
+
+        Guid todayId;
+        Guid inboxId;
+        Guid residentId;
+        Guid todoId;
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            todayId = Guid.NewGuid();
+            inboxId = Guid.NewGuid();
+            residentId = Guid.NewGuid();
+            ctx.Tags.Add(new Tag { Id = todayId, Kind = TagKind.Today, DisplayName = "今日" });
+            ctx.Tags.Add(new Tag { Id = inboxId, Kind = TagKind.FallbackInbox, DisplayName = "未完成" });
+            ctx.Tags.Add(new Tag { Id = residentId, Kind = TagKind.Resident, DisplayName = "常驻" });
+
+            todoId = Guid.NewGuid();
+            ctx.Todos.Add(new Todo { Id = todoId, Title = "x", CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = todayId });
+            ctx.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = residentId });
+            await ctx.SaveChangesAsync();
+        }
+
+        var factory = new ResidentDbFactory(options);
+        var anchorDb = Path.Combine(Path.GetTempPath(), "TodoTracer.Tests", Guid.NewGuid().ToString("N"), "resident_clock.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(anchorDb)!);
+        var settingsSvc = new AppSettingsService(anchorDb);
+        var cfg = await settingsSvc.GetAsync();
+        cfg.TodayRefreshEnabled = true;
+        cfg.TodayRefreshTime = new TimeOnly(0, 0);
+        cfg.LastTodayRefreshLocalDate = null;
+        await settingsSvc.SaveAsync(cfg);
+
+        var tags = new TagRegistry(factory);
+        var clock = new ResidentTodayClock(new DateTime(2026, 5, 10, 8, 0, 0), new DateOnly(2026, 5, 10));
+        var sched = new TodayRefreshScheduler(factory, clock, settingsSvc, tags);
+        await sched.RunIfDueAsync();
+
+        await using (var ctx = new TodoTracerDbContext(options))
+        {
+            var tagIds = await ctx.TodoTags.Where(x => x.TodoId == todoId).Select(x => x.TagId).ToListAsync();
+            Assert.DoesNotContain(todayId, tagIds);
+            Assert.DoesNotContain(inboxId, tagIds);
+            Assert.Contains(residentId, tagIds);
+        }
+    }
+
+    private sealed class ResidentTodayClock(DateTime localNowDateTime, DateOnly today) : IClock
+    {
+        public DateTime UtcNow => DateTime.UtcNow;
+        public DateTime LocalNow => localNowDateTime;
+        public DateOnly LocalToday => today;
+        public TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
+    }
+
+    private sealed class ResidentDbFactory(DbContextOptions<TodoTracerDbContext> options) : IDbContextFactory<TodoTracerDbContext>
     {
         public TodoTracerDbContext CreateDbContext() => new(options);
     }

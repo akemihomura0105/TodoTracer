@@ -11,8 +11,8 @@ public sealed class TagPickerListTests
         var id = Guid.NewGuid();
         var ordered = new[]
         {
-            new TagDto(id, TagKind.Custom, "a", 1),
-            new TagDto(id, TagKind.Custom, "a", 2),
+            new TagDto(id, TagKind.Custom, "a", 1, 0),
+            new TagDto(id, TagKind.Custom, "a", 2, 0),
         };
         var result = TagPickerList.DeduplicatePreservingOrder(ordered);
         Assert.Single(result);
@@ -27,9 +27,9 @@ public sealed class TagPickerListTests
         var third = Guid.NewGuid();
         var ordered = new[]
         {
-            new TagDto(first, TagKind.Custom, "dup", 1),
-            new TagDto(second, TagKind.Custom, "dup", 2),
-            new TagDto(third, TagKind.Custom, "z", 0),
+            new TagDto(first, TagKind.Custom, "dup", 1, 0),
+            new TagDto(second, TagKind.Custom, "dup", 2, 0),
+            new TagDto(third, TagKind.Custom, "z", 0, 0),
         };
         var result = TagPickerList.DeduplicatePreservingOrder(ordered);
         Assert.Equal(2, result.Count);
@@ -44,8 +44,8 @@ public sealed class TagPickerListTests
         var b = Guid.NewGuid();
         var ordered = new[]
         {
-            new TagDto(a, TagKind.Custom, " App ", 1),
-            new TagDto(b, TagKind.Custom, "app", 2),
+            new TagDto(a, TagKind.Custom, " App ", 1, 0),
+            new TagDto(b, TagKind.Custom, "app", 2, 0),
         };
         var result = TagPickerList.DeduplicatePreservingOrder(ordered);
         Assert.Single(result);

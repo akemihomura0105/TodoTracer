@@ -17,7 +17,7 @@ public static class DependencyInjection
         services.AddDbContextFactory<TodoTracerDbContext>(o => o.UseSqlite($"Data Source={path}"));
 
         services.AddSingleton<IClock, SystemClock>();
-        services.AddSingleton<IAppSettingsService, AppSettingsService>();
+        services.AddSingleton<IAppSettingsService>(_ => new AppSettingsService(path));
         services.AddSingleton<ITagRegistry, TagRegistry>();
         services.AddSingleton<ITodoCommandService, TodoCommandService>();
         services.AddSingleton<ITodoQueryService, TodoQueryService>();

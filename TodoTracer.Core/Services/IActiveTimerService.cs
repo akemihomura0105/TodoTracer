@@ -21,7 +21,7 @@ public interface IActiveTimerService
     Task PreviousCandidateAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 返回全部未完成、未归档的计时器候选（与热键切换顺序一致）：按最近计时段/创建时间排序，并遵循与每日刷新相同的「今日」周期边界规则处理「今日」标签的优先展示。
+    /// 返回全部未完成、未归档的计时器候选（与热键切换顺序一致）：按最近计时段/创建时间排序，并遵循与每日刷新相同的「今日」周期边界规则处理「今日」标签的优先展示；正在计时的待办固定为列表第一项。
     /// </summary>
     Task<IReadOnlyList<TimerCandidateDto>> GetTimerCandidatesAsync(CancellationToken cancellationToken = default);
 

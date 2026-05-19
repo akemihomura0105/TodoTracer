@@ -20,7 +20,7 @@ public static class DatabaseStartup
     }
 
     /// <summary>
-    /// 一次性质检：历史数据中未完成且未归档、但未关联「未完成」收件箱标签的待办补上该标签。
+    /// 启动质检：未完且未归档、且未标记「常驻」的待办若缺少收件箱兜底标签则补上。
     /// </summary>
     internal static async Task RepairIncompleteTodosMissingInboxAsync(
         IDbContextFactory<TodoTracerDbContext> factory,
@@ -28,10 +28,12 @@ public static class DatabaseStartup
         CancellationToken cancellationToken = default)
     {
         var inboxId = await tagRegistry.GetFallbackInboxTagIdAsync(cancellationToken);
+        var residentId = await tagRegistry.GetResidentTagIdAsync(cancellationToken);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var todoIds = await db.Todos
             .Where(t => !t.IsCompleted && !t.IsArchived)
             .Where(t => !t.TodoTags.Any(tt => tt.TagId == inboxId))
+            .Where(t => !t.TodoTags.Any(tt => tt.TagId == residentId))
             .Select(t => t.Id)
             .ToListAsync(cancellationToken);
 

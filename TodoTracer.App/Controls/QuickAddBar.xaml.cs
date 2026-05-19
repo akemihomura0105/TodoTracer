@@ -44,7 +44,7 @@ public sealed partial class QuickAddBar : UserControl
             var raw = await Queries.GetTagsAsync();
             var filtered = raw.Where(IsUserSelectableTag).ToList();
             var tags = TagPickerList.DeduplicatePreservingOrder(filtered);
-            _noneChoice = new TagDto(Guid.Empty, TagKind.Custom, "无", 0);
+            _noneChoice = new TagDto(Guid.Empty, TagKind.Custom, "无", 0, 0);
             var list = new List<TagDto> { _noneChoice };
             list.AddRange(tags);
 
@@ -58,7 +58,7 @@ public sealed partial class QuickAddBar : UserControl
         }
         catch
         {
-            _noneChoice = new TagDto(Guid.Empty, TagKind.Custom, "无", 0);
+            _noneChoice = new TagDto(Guid.Empty, TagKind.Custom, "无", 0, 0);
             SuppressTagComboSelectionSync(() =>
             {
                 TagCombo.ItemsSource = new List<TagDto> { _noneChoice };

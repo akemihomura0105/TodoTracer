@@ -32,12 +32,16 @@ public sealed class TodoCommandService(IDbContextFactory<TodoTracerDbContext> db
         db.Todos.Add(todo);
 
         var inboxId = await tagRegistry.GetFallbackInboxTagIdAsync(cancellationToken);
+        var residentId = await tagRegistry.GetResidentTagIdAsync(cancellationToken);
         var mergedTagIds = new HashSet<Guid> { inboxId };
         if (initialTagIds is not null)
         {
             foreach (var tagId in initialTagIds)
                 mergedTagIds.Add(tagId);
         }
+
+        if (mergedTagIds.Contains(residentId))
+            mergedTagIds.Remove(inboxId);
 
         foreach (var tagId in mergedTagIds)
             db.TodoTags.Add(new TodoTag { TodoId = todo.Id, TagId = tagId });
@@ -106,17 +110,55 @@ public sealed class TodoCommandService(IDbContextFactory<TodoTracerDbContext> db
         await tagRegistry.ValidateCustomTagNameAsync(displayName, cancellationToken);
 
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var maxOrd = await db.Tags
+            .Where(t => t.Kind == TagKind.Custom)
+            .Select(t => (double?)t.NavSidebarOrder)
+            .MaxAsync(cancellationToken);
+
         var tag = new Tag
         {
             Id = Guid.NewGuid(),
             Kind = TagKind.Custom,
             DisplayName = displayName.Trim(),
-            NormalizedKey = displayName.Trim().ToLowerInvariant()
+            NormalizedKey = displayName.Trim().ToLowerInvariant(),
+            NavSidebarOrder = (maxOrd ?? 0) + 1024
         };
 
         db.Tags.Add(tag);
         await db.SaveChangesAsync(cancellationToken);
         return tag.Id;
+    }
+
+    public async Task UpdateCustomTagsNavOrderAsync(
+        IReadOnlyList<Guid> orderedCustomTagIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (orderedCustomTagIds.Count == 0)
+            return;
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var customs = await db.Tags.Where(t => t.Kind == TagKind.Custom).ToListAsync(cancellationToken);
+        if (customs.Count != orderedCustomTagIds.Count)
+            throw new InvalidOperationException("侧栏标签数量与数据库不一致，请稍后重试。");
+
+        var idsInDb = customs.Select(t => t.Id).ToHashSet();
+        foreach (var id in orderedCustomTagIds)
+        {
+            if (!idsInDb.Remove(id))
+                throw new InvalidOperationException("侧栏标签顺序无效，请刷新后重试。");
+        }
+
+        if (idsInDb.Count > 0)
+            throw new InvalidOperationException("侧栏标签顺序不完整，请刷新后重试。");
+
+        for (var i = 0; i < orderedCustomTagIds.Count; i++)
+        {
+            var id = orderedCustomTagIds[i];
+            var tag = customs.Single(t => t.Id == id);
+            tag.NavSidebarOrder = (i + 1) * 1024.0;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     public async Task RenameTagAsync(Guid tagId, string newDisplayName, CancellationToken cancellationToken = default)
@@ -192,7 +234,17 @@ public sealed class TodoCommandService(IDbContextFactory<TodoTracerDbContext> db
         if (exists)
             return;
 
+        var inboxId = await tagRegistry.GetFallbackInboxTagIdAsync(cancellationToken);
+        var residentId = await tagRegistry.GetResidentTagIdAsync(cancellationToken);
+
         db.TodoTags.Add(new TodoTag { TodoId = todoId, TagId = tagId });
+        if (tagId == residentId)
+        {
+            var inboxLink = await db.TodoTags.SingleOrDefaultAsync(x => x.TodoId == todoId && x.TagId == inboxId, cancellationToken);
+            if (inboxLink is not null)
+                db.TodoTags.Remove(inboxLink);
+        }
+
         var todo = await db.Todos.SingleAsync(x => x.Id == todoId, cancellationToken);
         todo.UpdatedAtUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);

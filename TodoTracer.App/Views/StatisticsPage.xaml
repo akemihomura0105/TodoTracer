@@ -11,6 +11,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -53,7 +54,25 @@
                 Style="{StaticResource SidebarPrimaryButtonStyle}" />
         </StackPanel>
 
-        <Grid Grid.Row="2">
+        <StackPanel
+            Grid.Row="2"
+            Margin="0,4,0,0"
+            Orientation="Horizontal"
+            Spacing="8">
+            <TextBlock
+                VerticalAlignment="Center"
+                FontSize="14"
+                Foreground="{StaticResource MutedForegroundBrush}"
+                Text="总时长" />
+            <TextBlock
+                x:Name="StatsTotalValue"
+                VerticalAlignment="Center"
+                FontSize="14"
+                FontWeight="SemiBold"
+                Foreground="{StaticResource PageTitleAccentBrush}" />
+        </StackPanel>
+
+        <Grid Grid.Row="3">
             <ListView
                 x:Name="StatsList"
                 ItemContainerStyle="{StaticResource HudListViewItemStyle}"

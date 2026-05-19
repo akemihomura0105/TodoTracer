@@ -46,6 +46,7 @@ public sealed partial class SettingsPage : Page
         AllowCompletedSwitch.Toggled += (_, _) => SchedulePersistSettings();
         TodayName.TextChanged += (_, _) => SchedulePersistSettings();
         InboxName.TextChanged += (_, _) => SchedulePersistSettings();
+        ResidentName.TextChanged += (_, _) => SchedulePersistSettings();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -70,6 +71,7 @@ public sealed partial class SettingsPage : Page
 
             TodayName.Text = s.TodayDisplayName;
             InboxName.Text = s.InboxDisplayName;
+            ResidentName.Text = s.ResidentDisplayName;
 
             await LoadBookmarkPickListAsync();
             await AppendMissingBookmarkTargetsFromSettingsAsync(s);
@@ -165,7 +167,11 @@ public sealed partial class SettingsPage : Page
             _ = map.TryGetValue(action, out var binding);
 
             var isBookmark = HotkeyActions.IsTimerBookmark(action);
+            /* 书签行：若「下拉框」与「快捷键」并排共用两列 * ，窄窗口下列宽不足会把「录制/清除」裁出可视区；改为两行布局。 */
             var grid = new Grid { ColumnSpacing = 10, MinHeight = 40 };
+            if (isBookmark)
+                grid.RowSpacing = 8;
+
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168) });
             grid.ColumnDefinitions.Add(new ColumnDefinition
             {
@@ -174,6 +180,12 @@ public sealed partial class SettingsPage : Page
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
 
+            if (isBookmark)
+            {
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
+
             var title = new TextBlock
             {
                 Text = HotkeyLocalization.ActionDisplayName(action),
@@ -181,6 +193,11 @@ public sealed partial class SettingsPage : Page
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             Grid.SetColumn(title, 0);
+            if (isBookmark)
+            {
+                Grid.SetRow(title, 0);
+                Grid.SetRowSpan(title, 2);
+            }
 
             var bookmarkCombo = new ComboBox
             {
@@ -189,6 +206,12 @@ public sealed partial class SettingsPage : Page
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(bookmarkCombo, 1);
+            if (isBookmark)
+            {
+                Grid.SetRow(bookmarkCombo, 0);
+                Grid.SetColumnSpan(bookmarkCombo, 2);
+            }
+
             if (!isBookmark)
                 bookmarkCombo.Visibility = Visibility.Collapsed;
 
@@ -241,7 +264,16 @@ public sealed partial class SettingsPage : Page
 
             shortcutStack.Children.Add(fgRow);
             shortcutStack.Children.Add(bgRow);
-            Grid.SetColumn(shortcutStack, 2);
+            if (isBookmark)
+            {
+                Grid.SetRow(shortcutStack, 1);
+                Grid.SetColumn(shortcutStack, 1);
+                Grid.SetColumnSpan(shortcutStack, 2);
+            }
+            else
+            {
+                Grid.SetColumn(shortcutStack, 2);
+            }
 
             var bgToggle = new ToggleSwitch
             {
@@ -252,6 +284,8 @@ public sealed partial class SettingsPage : Page
                 bgToggle,
                 "开启后允许在后台使用快捷键：可只录前台组合（后台同键）、或再录「后台」专用组合（应用未聚焦时使用）。");
             Grid.SetColumn(bgToggle, 3);
+            if (isBookmark)
+                Grid.SetRow(bgToggle, 0);
             bgToggle.Toggled += (_, _) => OnAllowBackgroundToggled(action, bgToggle);
 
             grid.Children.Add(title);
@@ -259,7 +293,12 @@ public sealed partial class SettingsPage : Page
             grid.Children.Add(shortcutStack);
             grid.Children.Add(bgToggle);
 
-            HotkeysPanel.Children.Add(grid);
+            var card = new Border { Child = grid };
+            if (Application.Current.Resources.TryGetValue("SettingsHotkeyRowCardStyle", out var cardStyleObj)
+                && cardStyleObj is Style cardStyle)
+                card.Style = cardStyle;
+
+            HotkeysPanel.Children.Add(card);
             _hotkeyRows[action] = new HotkeyUiRow
             {
                 ForegroundDisplayBox = fgBox,
@@ -354,13 +393,31 @@ public sealed partial class SettingsPage : Page
         }
 
         _recordingSlot = (action, isBackground);
+
+        /* ComboBox 下拉位于独立 Popup 视觉树中：展开时键盘 PreviewKeyDown 可能不经过本页，录制无响应。 */
+        foreach (var combo in _bookmarkCombos.Values)
+            combo.IsDropDownOpen = false;
+
         HotkeyRecordInfo.Severity = InfoBarSeverity.Informational;
         HotkeyRecordInfo.Title = "录制中";
         var place = isBackground ? "后台" : "前台";
         HotkeyRecordInfo.Message =
             $"请按下「{place}」组合键为「{HotkeyLocalization.ActionDisplayName(action)}」录制（Esc 取消；需含 Ctrl / Shift / Alt / Win 之一）。";
         HotkeyRecordInfo.IsOpen = true;
-        _ = Focus(FocusState.Programmatic);
+
+        /* Page.Focus 在部分布局/InfoBar 展开下不可靠；焦点落在行内只读框，确保隧道路由经过本页。 */
+        var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _ = dq.TryEnqueue(() =>
+        {
+            if (_recordingSlot is not { Action: var slotAction, IsBackground: var slotBg })
+                return;
+            if (slotAction != action || slotBg != isBackground)
+                return;
+            if (!_hotkeyRows.TryGetValue(action, out var row))
+                return;
+            var box = isBackground ? row.BackgroundDisplayBox : row.ForegroundDisplayBox;
+            _ = box.Focus(FocusState.Programmatic);
+        });
     }
 
     private void ClearForegroundSlot(HotkeyAction action)
@@ -624,6 +681,7 @@ public sealed partial class SettingsPage : Page
 
         existing.TodayDisplayName = TodayName.Text.Trim();
         existing.InboxDisplayName = InboxName.Text.Trim();
+        existing.ResidentDisplayName = ResidentName.Text.Trim();
 
         existing.Hotkeys = mergedHotkeys;
         existing.HotkeysUserCustomized = true;
@@ -631,6 +689,8 @@ public sealed partial class SettingsPage : Page
         await SettingsSvc.SaveAsync(existing);
 
         await ApplyReservedDisplayNamesAsync(existing);
+
+        await mw.RefreshNavigationTagsAsync();
 
         await mw.RefreshHotkeysFromSettingsAsync();
     }
@@ -653,8 +713,10 @@ public sealed partial class SettingsPage : Page
         await using var db = await factory.CreateDbContextAsync();
         var today = await db.Tags.SingleAsync(x => x.Kind == TagKind.Today);
         var inbox = await db.Tags.SingleAsync(x => x.Kind == TagKind.FallbackInbox);
+        var resident = await db.Tags.SingleAsync(x => x.Kind == TagKind.Resident);
         today.DisplayName = string.IsNullOrWhiteSpace(s.TodayDisplayName) ? today.DisplayName : s.TodayDisplayName.Trim();
         inbox.DisplayName = string.IsNullOrWhiteSpace(s.InboxDisplayName) ? inbox.DisplayName : s.InboxDisplayName.Trim();
+        resident.DisplayName = string.IsNullOrWhiteSpace(s.ResidentDisplayName) ? resident.DisplayName : s.ResidentDisplayName.Trim();
         await db.SaveChangesAsync();
     }
 

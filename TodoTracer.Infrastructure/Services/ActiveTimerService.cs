@@ -10,6 +10,7 @@ namespace TodoTracer.Infrastructure.Services;
 /// <summary>
 /// 计时切换候选为全部「未完成、未归档」待办，按最近计时段（无段则用创建时间）降序排序；
 /// 若该有效时间落在当前每日刷新周期起点之前，则带「今日」标签的项在同时间戳下优先于未带「今日」的项。
+/// 正在计时的待办固定排在列表首位，便于 Ctrl+Tab 切换到「下一个」（含新创建的）待办。
 /// 热键 <see cref="NextCandidateAsync"/> / <see cref="PreviousCandidateAsync"/> 在此全量列表内循环。
 /// </summary>
 public sealed class ActiveTimerService(
@@ -237,6 +238,12 @@ public sealed class ActiveTimerService(
             .ThenBy(x => x.Id)
             .Select(x => x.Id)
             .ToList();
+
+        if (Snapshot.IsRunning && Snapshot.ActiveTodoId is { } activeId)
+        {
+            orderedIds.Remove(activeId);
+            orderedIds.Insert(0, activeId);
+        }
 
         if (_candidates.SequenceEqual(orderedIds))
             return;

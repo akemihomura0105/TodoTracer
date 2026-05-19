@@ -62,6 +62,11 @@ public sealed partial class StatisticsPage : Page
             .Select(r => new RowVm(r.TodoId, r.Title, r.TotalDuration))
             .ToList();
 
+        var totalTicks = rows.Sum(r => r.TotalDuration.Ticks);
+        if (totalTicks < 0)
+            totalTicks = 0;
+        StatsTotalValue.Text = FormatDuration(TimeSpan.FromTicks(totalTicks));
+
         _pieSlices = StatisticsPieAggregation.BuildSlices(rows.ToList()).ToList();
         PieLegend.ItemsSource = BuildLegendItems(_pieSlices);
         UpdatePieChrome();

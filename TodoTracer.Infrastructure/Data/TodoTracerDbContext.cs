@@ -11,7 +11,6 @@ public sealed class TodoTracerDbContext(DbContextOptions<TodoTracerDbContext> op
     public DbSet<SmartList> SmartLists => Set<SmartList>();
     public DbSet<SmartListTag> SmartListTags => Set<SmartListTag>();
     public DbSet<TimeSegment> TimeSegments => Set<TimeSegment>();
-    public DbSet<SettingsEntry> Settings => Set<SettingsEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -56,13 +55,6 @@ public sealed class TodoTracerDbContext(DbContextOptions<TodoTracerDbContext> op
             b.HasOne(x => x.Todo).WithMany(x => x.TimeSegments).HasForeignKey(x => x.TodoId).OnDelete(DeleteBehavior.Cascade);
             b.HasIndex(x => new { x.TodoId, x.StartedAtUtc });
             b.HasIndex(x => x.StartedAtUtc);
-        });
-
-        modelBuilder.Entity<SettingsEntry>(b =>
-        {
-            b.HasKey(x => x.Key);
-            b.Property(x => x.Key).IsRequired();
-            b.Property(x => x.Value).IsRequired();
         });
     }
 }

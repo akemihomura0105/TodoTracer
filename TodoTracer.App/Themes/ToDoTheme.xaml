@@ -28,6 +28,17 @@
         <Setter Property="Margin" Value="0,6,0,0" />
     </Style>
 
+    <!-- 计时候选列表：Fluent 选中态左侧竖条需与正文留出间距，避免与首字符重叠 -->
+    <Style
+        x:Key="TimerCandidatePickerListViewItemStyle"
+        BasedOn="{StaticResource DefaultListViewItemStyle}"
+        TargetType="ListViewItem">
+        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="Padding" Value="16,8,14,8" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="IsTabStop" Value="False" />
+    </Style>
+
     <Style x:Key="HudListViewItemStyle" TargetType="ListViewItem">
         <Setter Property="Padding" Value="0" />
         <Setter Property="Margin" Value="0,0,0,8" />
@@ -60,5 +71,15 @@
     <Style x:Key="SidebarSecondaryButtonStyle" TargetType="Button">
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="12,8" />
+    </Style>
+
+    <!-- 设置页：全局快捷键每一行（动作 + 的前后台组合）用轻量区块与内容区区分 -->
+    <Style x:Key="SettingsHotkeyRowCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource AppCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AppBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="14,12" />
+        <Setter Property="Margin" Value="0,0,0,12" />
     </Style>
 </ResourceDictionary>

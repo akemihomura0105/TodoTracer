@@ -17,7 +17,7 @@
                 IsOpen="True"
                 IsClosable="False"
                 Title="自动保存"
-                Message="修改后会短暂延迟写入本地数据库并立即应用（含全局快捷键）。无需手动点保存。" />
+                Message="修改后会短暂延迟写入同目录下的 settings.json 并立即应用（全局快捷键与其它选项均在该文件中）。无需手动点保存。" />
 
             <TextBlock Text="今日刷新" Style="{StaticResource SubtitleTextBlockStyle}" />
             <ToggleSwitch x:Name="TodayEnabled" OnContent="启用" OffContent="关闭" />
@@ -47,11 +47,12 @@
                 Severity="Informational"
                 IsClosable="False"
                 Title="录制中" />
-            <StackPanel x:Name="HotkeysPanel" Spacing="10" />
+            <StackPanel x:Name="HotkeysPanel" Spacing="0" />
 
             <TextBlock Text="展示名（保留标签）" Style="{StaticResource SubtitleTextBlockStyle}" />
             <TextBox x:Name="TodayName" Header="今日标签展示名" />
             <TextBox x:Name="InboxName" Header="未完成（兜底）展示名" />
+            <TextBox x:Name="ResidentName" Header="常驻（收件箱隐藏）展示名" />
         </StackPanel>
     </ScrollViewer>
 </Page>

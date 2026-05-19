@@ -51,4 +51,5 @@ public sealed class AppSettings
 
     public string TodayDisplayName { get; set; } = "今日";
     public string InboxDisplayName { get; set; } = "未完成";
+    public string ResidentDisplayName { get; set; } = "常驻";
 }

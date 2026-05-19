@@ -30,7 +30,7 @@ public static class HotkeyBindingHelpers
     }
 
     /// <summary>
-    /// 解析是否允许后台触发：显式配置优先；否则按旧数据兼容规则推断（遗留「聚焦快速添加」动作默认 false，其余与升级前一致）。
+    /// 解析是否允许后台触发：显式配置优先；否则按旧数据兼容规则推断（遗留「聚焦快速添加」等默认 false；「切换上一个计时候选」默认 false）。
     /// </summary>
     public static bool GetEffectiveAllowBackground(HotkeyBindingDto b) =>
         b.AllowBackground ?? LegacyUnspecifiedAllowBackground(b.Action);
@@ -42,5 +42,8 @@ public static class HotkeyBindingHelpers
         GetEffectiveAllowBackground(b) && HasDistinctBackgroundHotkey(b);
 
     private static bool LegacyUnspecifiedAllowBackground(HotkeyAction a) =>
-        a is not (HotkeyAction.FocusQuickAdd or HotkeyAction.QuickCreateTodo);
+        a is not (
+            HotkeyAction.FocusQuickAdd
+            or HotkeyAction.QuickCreateTodo
+            or HotkeyAction.TimerPreviousTodo);
 }

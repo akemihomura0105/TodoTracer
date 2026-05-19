@@ -6,6 +6,8 @@ public interface ITagRegistry
 
     Task<Guid> GetFallbackInboxTagIdAsync(CancellationToken cancellationToken = default);
 
+    Task<Guid> GetResidentTagIdAsync(CancellationToken cancellationToken = default);
+
     Task EnsureReservedTagsAsync(CancellationToken cancellationToken = default);
 
     Task ValidateCustomTagNameAsync(string displayName, CancellationToken cancellationToken = default);

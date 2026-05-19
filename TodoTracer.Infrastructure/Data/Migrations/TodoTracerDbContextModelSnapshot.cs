@@ -17,20 +17,6 @@ namespace TodoTracer.Infrastructure.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "8.0.16");
 
-            modelBuilder.Entity("TodoTracer.Core.Models.SettingsEntry", b =>
-                {
-                    b.Property<string>("Key")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Value")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Key");
-
-                    b.ToTable("Settings");
-                });
-
             modelBuilder.Entity("TodoTracer.Core.Models.SmartList", b =>
                 {
                     b.Property<Guid>("Id")
@@ -76,6 +62,9 @@ namespace TodoTracer.Infrastructure.Data.Migrations
 
                     b.Property<int>("Kind")
                         .HasColumnType("INTEGER");
+
+                    b.Property<double>("NavSidebarOrder")
+                        .HasColumnType("REAL");
 
                     b.Property<string>("NormalizedKey")
                         .HasColumnType("TEXT");

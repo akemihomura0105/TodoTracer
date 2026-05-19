@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -49,20 +51,85 @@ public sealed partial class MainWindow : Window
     private readonly IClock _clock;
     private DispatcherQueueTimer? _activeTimerUiTick;
     private nint _hwnd;
+    private bool _didInitialHotkeyHook;
     private readonly SemaphoreSlim _globalHotkeyApplyLock = new(1, 1);
 
-    // Ctrl+Tab（及 Ctrl+Shift+Tab）计时候选：仅TeachingTip 内高亮预览，待 Ctrl 与 Tab 均物理释放后再提交 SwitchToTodo。
-    private const int VkControl = 0x11;
+    // Ctrl+Tab（及 Ctrl+Shift+Tab）计时候选：仅 TeachingTip 内高亮预览；松 **Ctrl** 即提交当前预览。
+    // Tab 通过 GetAsyncKeyState 常与 Ctrl「不同步」，若再等 Tab 放行会在极快松键时卡住 UI（TeachingTip/ListView）。
     private const int VkTab = 0x09;
     private const int VkEscape = 0x1B;
+
+    // #region agent log (debug Ctrl+Tab / TeachingTip)
+    private static string DebugChordLogPath()
+    {
+        try
+        {
+            var dir = AppContext.BaseDirectory;
+            while (!string.IsNullOrEmpty(dir))
+            {
+                if (File.Exists(Path.Combine(dir, "TodoTracer.sln")))
+                    return Path.Combine(dir, "debug-df91bf.log");
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+        }
+        catch
+        {
+            // ignored
+        }
+
+        return Path.Combine(AppContext.BaseDirectory, "debug-df91bf.log");
+    }
+
+    private static void ChordDebugLog(string hypothesisId, string location, string message, Dictionary<string, object?> data)
+    {
+        try
+        {
+            var root = new Dictionary<string, object?>
+            {
+                ["sessionId"] = "df91bf",
+                ["hypothesisId"] = hypothesisId,
+                ["location"] = location,
+                ["message"] = message,
+                ["tickMs"] = Environment.TickCount64,
+                ["data"] = data
+            };
+            File.AppendAllText(DebugChordLogPath(), JsonSerializer.Serialize(root) + Environment.NewLine);
+        }
+        catch
+        {
+            // debug-only
+        }
+    }
+
+    // #endregion
 
     private readonly SemaphoreSlim _timerCandidateChordGate = new(1, 1);
     private DispatcherQueueTimer? _timerCandidateChordPoll;
     private bool _timerCandidateChordActive;
     private IReadOnlyList<TimerCandidateDto> _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
     private int _timerCandidateChordPreviewIndex;
+    /// <summary>最近一次 ApplyTeachingTip/UI 的系统 tick（用于测量轮询首轮相对打开的延迟）。</summary>
+    private long _dbgChordLastApplyTicks;
+    /// <summary>等待 <see cref="TimerCandidateSwitcherTip"/> 的 Closed；弹出过渡中 IsOpen getter 可能已为 false 但视觉未收齐。</summary>
+    private TaskCompletionSource? _timerCandidateTipCloseTcs;
     /// <summary>与 <see cref="TimerCandidateSwitcherListView"/> 共享引用，避免每次 Tab 重置 ItemsSource 触发整列表项重建与过渡动画。</summary>
     private readonly ObservableCollection<TimerCandidateDto> _timerCandidateSwitcherItems = [];
+
+    /// <summary>侧栏自定义标签拖拽排序（仅限「所有标签…」上方的 tag: 条目）。</summary>
+    private const double NavCustomTagDragThresholdDips = 10;
+
+    private bool _navTagPointerSessionActive;
+    private uint _navTagPointerId;
+    private Windows.Foundation.Point _navTagPressPositionRootNav;
+    private NavigationViewItem? _navTagPressItem;
+
+    private bool _navTagDragReorderActive;
+    private NavigationViewItem? _navTagDragVisualItem;
+
+    /// <summary>若为 true，已对 MenuItems 重排但未写入 DB（松手时应持久化）。</summary>
+    private bool _navCustomTagSidebarOrderDirty;
+
+    private Guid _residentNavTagBoardId;
 
     public MainWindow(AppHost host)
     {
@@ -104,7 +171,7 @@ public sealed partial class MainWindow : Window
     {
         if (e.Key != VirtualKey.N)
             return;
-        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkControl))
+        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalControlDown())
             return;
         if (ContentFrame.Content is not IQuickAddFocusTarget target)
             return;
@@ -122,6 +189,31 @@ public sealed partial class MainWindow : Window
         catch
         {
             // AppWindow 在极端启动时序下可能暂不可用；忽略以免阻断主流程
+        }
+    }
+
+    private void TryApplyWindowIcon()
+    {
+        try
+        {
+            var exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+            if (string.IsNullOrEmpty(exeDir))
+            {
+                var asm = typeof(App).Assembly.Location;
+                exeDir = string.IsNullOrEmpty(asm) ? AppContext.BaseDirectory : Path.GetDirectoryName(asm);
+            }
+            if (string.IsNullOrEmpty(exeDir))
+                return;
+
+            var icoPath = Path.Combine(exeDir, "Assets", "AppIcon.ico");
+            if (!File.Exists(icoPath))
+                return;
+
+            AppWindow.SetIcon(icoPath);
+        }
+        catch
+        {
+            // AppWindow / 路径在极端环境下可能不可用；与标题栏配置一致尽力而为
         }
     }
 
@@ -190,6 +282,7 @@ public sealed partial class MainWindow : Window
         RootNavigation.Loaded -= OnRootNavigationLoaded;
 
         ApplyTitleBarChrome();
+        TryApplyWindowIcon();
 
         // 根 NavigationView Loaded 后 AppWindow 可用；首次启动写入默认主窗口大小（见标记文件）。
         TryApplyInitialMainWindowBoundsIfNeeded();
@@ -218,13 +311,27 @@ public sealed partial class MainWindow : Window
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
         if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
             CancelTimerCandidateChord(resetUi: true);
+            if (_hwnd != 0 && _didInitialHotkeyHook)
+                _ = SyncForegroundRestrictedHotkeysAsync(enableForegroundRestricted: false);
+
+            return;
+        }
+
+        if (_hwnd == 0)
+            _hwnd = WindowNative.GetWindowHandle(this);
+
+        // 首轮：挂载子类并完成 ApplyBindings（默认注册前台受限热键）。
+        if (!_didInitialHotkeyHook)
+        {
+            _didInitialHotkeyHook = true;
+            _ = TryHookHotkeysAsync();
+            return;
+        }
 
         if (_hwnd != 0)
-            return;
-
-        _hwnd = WindowNative.GetWindowHandle(this);
-        _ = TryHookHotkeysAsync();
+            _ = SyncForegroundRestrictedHotkeysAsync(enableForegroundRestricted: true);
     }
 
     private async Task TryHookHotkeysAsync()
@@ -250,6 +357,28 @@ public sealed partial class MainWindow : Window
         catch
         {
             // global hotkeys are best-effort
+        }
+        finally
+        {
+            _globalHotkeyApplyLock.Release();
+        }
+    }
+
+    private async Task SyncForegroundRestrictedHotkeysAsync(bool enableForegroundRestricted)
+    {
+        if (_hwnd == 0)
+            return;
+
+        await _globalHotkeyApplyLock.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            var mgr = _host.GetRequiredService<IGlobalHotkeyManager>();
+            var applyResult = mgr.SetForegroundRestrictedHotkeysEnabled(enableForegroundRestricted);
+            NotifyGlobalHotkeyRegistrationFailedIfNeeded(applyResult);
+        }
+        catch
+        {
+            // best-effort
         }
         finally
         {
@@ -356,6 +485,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (tag == "resident")
+        {
+            if (_residentNavTagBoardId != Guid.Empty)
+                NavigateToTagBoard(_residentNavTagBoardId);
+            return;
+        }
+
         var pageType = tag switch
         {
             "inbox" => typeof(InboxPage),
@@ -403,6 +539,8 @@ public sealed partial class MainWindow : Window
 
     private async Task RebuildTagMenuItemsCoreAsync()
     {
+        AbortNavCustomTagReorderUiState(discardSidebarOrderDirty: true);
+
         var prevTag = RootNavigation.SelectedItem is NavigationViewItem sel ? sel.Tag as string : null;
 
         for (var i = RootNavigation.MenuItems.Count - 1; i >= 0; i--)
@@ -437,10 +575,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var residentDto = tags.FirstOrDefault(t => t.Kind == TagKind.Resident);
+        _residentNavTagBoardId = residentDto?.Id ?? Guid.Empty;
+        if (residentDto is not null)
+            ResidentNavItem.Content = residentDto.DisplayName;
+
         var commands = _host.GetRequiredService<ITodoCommandService>();
         foreach (var dto in tags
                      .Where(t => t.Kind == TagKind.Custom)
-                     .OrderBy(t => t.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+                     .OrderBy(t => t.NavSidebarOrder)
+                     .ThenBy(t => t.DisplayName, StringComparer.CurrentCultureIgnoreCase))
         {
             var item = new NavigationViewItem
             {
@@ -448,6 +592,9 @@ public sealed partial class MainWindow : Window
                 Tag = $"{NavTagIdPrefix}{dto.Id:D}"
             };
             item.Icon = new SymbolIcon { Symbol = Symbol.Tag };
+            ToolTipService.SetToolTip(item, "上下拖动可调顺序 · 右键删除");
+
+            WireNavCustomTagReorderHandlers(item);
 
             var deleteFlyoutItem = new MenuFlyoutItem { Text = "删除标签" };
             var capturedTagId = dto.Id;
@@ -464,7 +611,302 @@ public sealed partial class MainWindow : Window
             insertAt++;
         }
 
+        _navCustomTagSidebarOrderDirty = false;
         RestoreNavSelection(prevTag);
+    }
+
+    private void WireNavCustomTagReorderHandlers(NavigationViewItem item)
+    {
+        item.PointerPressed += OnNavCustomTagPointerPressed;
+        item.PointerMoved += OnNavCustomTagPointerMoved;
+        item.PointerReleased += OnNavCustomTagPointerReleased;
+        item.PointerCaptureLost += OnNavCustomTagPointerCaptureLost;
+    }
+
+    private static bool TryParseNavCustomTagId(object? navTagObj, out Guid tagId)
+    {
+        tagId = default;
+        return navTagObj is string s
+            && s.StartsWith(NavTagIdPrefix, StringComparison.Ordinal)
+            && Guid.TryParse(s.AsSpan(NavTagIdPrefix.Length), out tagId);
+    }
+
+    private bool TryGetNavCustomTagMenuIndices(out int firstIndex, out int lastIndexInclusive)
+    {
+        firstIndex = lastIndexInclusive = -1;
+        var items = RootNavigation.MenuItems;
+        var allTagsIdx = -1;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (ReferenceEquals(items[i], AllTagsNavItem))
+            {
+                allTagsIdx = i;
+                break;
+            }
+        }
+
+        if (allTagsIdx <= 0)
+            return false;
+
+        for (var i = allTagsIdx - 1; i >= 0; i--)
+        {
+            if (items[i] is NavigationViewItem nvi && TryParseNavCustomTagId(nvi.Tag, out _))
+            {
+                if (lastIndexInclusive < 0)
+                    lastIndexInclusive = i;
+                firstIndex = i;
+            }
+            else if (lastIndexInclusive >= 0)
+            {
+                break;
+            }
+        }
+
+        return lastIndexInclusive >= 0 && firstIndex >= 0 && firstIndex <= lastIndexInclusive;
+    }
+
+    private void AbortNavCustomTagReorderUiState(bool discardSidebarOrderDirty = false)
+    {
+        if (discardSidebarOrderDirty)
+            _navCustomTagSidebarOrderDirty = false;
+
+        try
+        {
+            _navTagDragVisualItem?.ReleasePointerCaptures();
+        }
+        catch
+        {
+            // best-effort
+        }
+
+        if (_navTagDragVisualItem is not null)
+            _navTagDragVisualItem.Opacity = 1;
+
+        _navTagPointerSessionActive = false;
+        _navTagDragReorderActive = false;
+        _navTagPressItem = null;
+        _navTagDragVisualItem = null;
+    }
+
+    private void OnNavCustomTagPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not NavigationViewItem nvi)
+            return;
+
+        var props = e.GetCurrentPoint(nvi).Properties;
+        if (!props.IsLeftButtonPressed || props.IsRightButtonPressed)
+            return;
+
+        if (!TryParseNavCustomTagId(nvi.Tag, out _))
+            return;
+
+        if (!TryGetNavCustomTagMenuIndices(out _, out _))
+            return;
+
+        _navTagPointerSessionActive = true;
+        _navTagPointerId = e.Pointer.PointerId;
+        _navTagPressPositionRootNav = e.GetCurrentPoint(RootNavigation).Position;
+        _navTagPressItem = nvi;
+        _navTagDragReorderActive = false;
+        _navTagDragVisualItem = null;
+    }
+
+    private void OnNavCustomTagPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_navTagPointerSessionActive || !ReferenceEquals(sender, _navTagPressItem))
+            return;
+
+        if (!_navPressPointerIdMatches(e))
+            return;
+
+        var curRoot = e.GetCurrentPoint(RootNavigation).Position;
+        var dx = curRoot.X - _navTagPressPositionRootNav.X;
+        var dy = curRoot.Y - _navTagPressPositionRootNav.Y;
+
+        if (!_navTagDragReorderActive)
+        {
+            if ((dx * dx + dy * dy) < NavCustomTagDragThresholdDips * NavCustomTagDragThresholdDips)
+                return;
+
+            if (!TryGetNavCustomTagMenuIndices(out _, out _))
+                return;
+
+            _navTagDragReorderActive = true;
+            _navTagDragVisualItem = _navTagPressItem;
+            _navTagDragVisualItem.Opacity = 0.82;
+            _ = _navTagDragVisualItem.CapturePointer(e.Pointer);
+        }
+
+        ApplyNavCustomTagReorderFromPointerY(curRoot.Y);
+        if (_navTagDragReorderActive)
+            e.Handled = true;
+    }
+
+    private bool _navPressPointerIdMatches(PointerRoutedEventArgs e) =>
+        _navTagPointerSessionActive && e.Pointer.PointerId == _navTagPointerId;
+
+    private double NavCustomTagItemMidYInRootNav(NavigationViewItem nvi)
+    {
+        var topLeft = nvi.TransformToVisual(RootNavigation).TransformPoint(new Windows.Foundation.Point(0, 0));
+        return topLeft.Y + Math.Max(nvi.ActualHeight, 1) * 0.5;
+    }
+
+    private void ApplyNavCustomTagReorderFromPointerY(double pointerYInRootNav)
+    {
+        if (_navTagDragVisualItem is null)
+            return;
+
+        if (!TryGetNavCustomTagMenuIndices(out var firstIdx, out var lastIdx))
+            return;
+
+        var dragIdx = RootNavigation.MenuItems.IndexOf(_navTagDragVisualItem);
+        if (dragIdx < firstIdx || dragIdx > lastIdx)
+            return;
+
+        var othersIndices = new List<int>();
+        for (var i = firstIdx; i <= lastIdx; i++)
+        {
+            if (i != dragIdx)
+                othersIndices.Add(i);
+        }
+
+        var insertAmongOthers = 0;
+        foreach (var idx in othersIndices)
+        {
+            if (RootNavigation.MenuItems[idx] is not NavigationViewItem peer)
+                return;
+
+            if (pointerYInRootNav > NavCustomTagItemMidYInRootNav(peer))
+                insertAmongOthers++;
+            else
+                break;
+        }
+
+        var rebuilt = new List<NavigationViewItem>(othersIndices.Count + 1);
+        for (var oi = 0; oi < insertAmongOthers; oi++)
+        {
+            if (RootNavigation.MenuItems[othersIndices[oi]] is NavigationViewItem before)
+                rebuilt.Add(before);
+        }
+
+        rebuilt.Add(_navTagDragVisualItem);
+
+        for (var oi = insertAmongOthers; oi < othersIndices.Count; oi++)
+        {
+            if (RootNavigation.MenuItems[othersIndices[oi]] is NavigationViewItem after)
+                rebuilt.Add(after);
+        }
+
+        if (NavCustomTagSliceMatches(firstIdx, rebuilt))
+            return;
+
+        RewriteNavCustomTagSlice(firstIdx, rebuilt);
+        _navCustomTagSidebarOrderDirty = true;
+    }
+
+    private bool NavCustomTagSliceMatches(int firstIndex, IReadOnlyList<NavigationViewItem> desired)
+    {
+        for (var i = 0; i < desired.Count; i++)
+        {
+            if (!ReferenceEquals(RootNavigation.MenuItems[firstIndex + i], desired[i]))
+                return false;
+        }
+
+        return true;
+    }
+
+    private void RewriteNavCustomTagSlice(int firstIndex, IReadOnlyList<NavigationViewItem> nextOrder)
+    {
+        var menu = RootNavigation.MenuItems;
+        var n = nextOrder.Count;
+
+        for (var k = 0; k < n; k++)
+            menu.RemoveAt(firstIndex);
+
+        for (var k = 0; k < n; k++)
+            menu.Insert(firstIndex + k, nextOrder[k]);
+    }
+
+    private void OnNavCustomTagPointerReleased(object sender, PointerRoutedEventArgs e) =>
+        FinishNavCustomTagPointerGesture(e);
+
+    private void OnNavCustomTagPointerCaptureLost(object sender, PointerRoutedEventArgs e) =>
+        FinishNavCustomTagPointerGesture(e);
+
+    private bool _persistingNavCustomTagOrder;
+
+    private void FinishNavCustomTagPointerGesture(PointerRoutedEventArgs e)
+    {
+        if (!_navTagPointerSessionActive || e.Pointer.PointerId != _navTagPointerId)
+            return;
+
+        try
+        {
+            if (_navTagDragReorderActive && _navTagDragVisualItem is { } dv)
+                dv.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+            // CaptureLost path is expected to fail here sometimes
+        }
+
+        if (_navTagDragVisualItem is not null)
+            _navTagDragVisualItem.Opacity = 1;
+
+        var reorderUsed = _navTagDragReorderActive;
+        var shouldPersistOrder = _navCustomTagSidebarOrderDirty;
+
+        _navTagPointerSessionActive = false;
+        _navTagDragReorderActive = false;
+        _navTagPressItem = null;
+        _navTagDragVisualItem = null;
+
+        if (shouldPersistOrder)
+            _ = PersistNavCustomTagOrderAsync();
+
+        if (reorderUsed)
+            e.Handled = true;
+    }
+
+    private async Task PersistNavCustomTagOrderAsync()
+    {
+        if (!_navCustomTagSidebarOrderDirty || _persistingNavCustomTagOrder)
+            return;
+
+        _persistingNavCustomTagOrder = true;
+
+        try
+        {
+            if (!TryGetNavCustomTagMenuIndices(out var firstIdx, out var lastIdx))
+            {
+                _navCustomTagSidebarOrderDirty = false;
+                return;
+            }
+
+            var ids = new List<Guid>(lastIdx - firstIdx + 1);
+            for (var i = firstIdx; i <= lastIdx; i++)
+            {
+                if (RootNavigation.MenuItems[i] is NavigationViewItem nvi
+                    && TryParseNavCustomTagId(nvi.Tag, out var id))
+                {
+                    ids.Add(id);
+                }
+            }
+
+            if (ids.Count != lastIdx - firstIdx + 1)
+                return;
+
+            await _host.GetRequiredService<ITodoCommandService>().UpdateCustomTagsNavOrderAsync(ids);
+            _navCustomTagSidebarOrderDirty = false;
+        }
+        catch
+        {
+            // UI 已为最新顺序；失败时保留 dirty 标记以便稍后重试
+        }
+        finally
+        {
+            _persistingNavCustomTagOrder = false;
+        }
     }
 
     private async Task ConfirmAndDeleteCustomTagAsync(Guid tagId, string displayName, ITodoCommandService commands)
@@ -562,7 +1004,7 @@ public sealed partial class MainWindow : Window
     public void NavigateToSmartList(Guid smartListId) => ContentFrame.Navigate(typeof(SmartListPage), smartListId);
 
     /// <summary>
-    /// 设置页保存成功后调用，按数据库重新注册热键（主窗口须已激活）。
+    /// 设置页保存成功后调用，按 settings.json 重新注册热键（主窗口须已激活）。
     /// </summary>
     public Task RefreshHotkeysFromSettingsAsync() => RefreshHotkeysCoreAsync();
 
@@ -700,6 +1142,19 @@ public sealed partial class MainWindow : Window
 
     private void OnTimerCandidateSwitcherTipClosed(TeachingTip sender, TeachingTipClosedEventArgs args)
     {
+        ChordDebugLog(
+            "H-tipEvt",
+            nameof(OnTimerCandidateSwitcherTipClosed),
+            "closed",
+            new Dictionary<string, object?>
+            {
+                ["active"] = _timerCandidateChordActive,
+                ["reason"] = args.Reason.ToString()
+            });
+
+        _timerCandidateTipCloseTcs?.TrySetResult();
+        _timerCandidateTipCloseTcs = null;
+
         if (_timerCandidateChordActive)
         {
             StopTimerCandidateChordPoll();
@@ -724,7 +1179,7 @@ public sealed partial class MainWindow : Window
 
     private async Task OnTimerCandidateChordStepAsync(int delta)
     {
-        await _timerCandidateChordGate.WaitAsync();
+        await _timerCandidateChordGate.WaitAsync().ConfigureAwait(true);
         try
         {
             IReadOnlyList<TimerCandidateDto> list;
@@ -732,7 +1187,7 @@ public sealed partial class MainWindow : Window
             {
                 // 按住 Ctrl 连续 Tab：仅首次进入和弦查询候选列表，后续只切预览索引，避免列表与 ItemsSource 反复重建造成闪烁。
                 if (!_timerCandidateChordActive)
-                    list = await _activeTimer.GetTimerCandidatesAsync();
+                    list = await _activeTimer.GetTimerCandidatesAsync().ConfigureAwait(true);
                 else
                     list = _timerCandidateChordList;
             }
@@ -749,12 +1204,19 @@ public sealed partial class MainWindow : Window
             if (!_timerCandidateChordActive)
             {
                 _timerCandidateChordActive = true;
-                var baseIdx = FindTimerCandidateIndex(list, _activeTimer.Snapshot.ActiveTodoId);
-                _timerCandidateChordPreviewIndex = (baseIdx + delta + list.Count) % list.Count;
+                // 未在计时时：Ctrl+Tab 预览第一项，Ctrl+Shift+Tab 预览最后一项（而非从 index 0 再 +delta 跳到第二项）。
+                if (_activeTimer.Snapshot.ActiveTodoId is null)
+                    _timerCandidateChordPreviewIndex = delta > 0 ? 0 : list.Count - 1;
+                else
+                {
+                    var baseIdx = FindTimerCandidateIndex(list, _activeTimer.Snapshot.ActiveTodoId);
+                    _timerCandidateChordPreviewIndex = (baseIdx + delta + list.Count) % list.Count;
+                }
             }
             else
                 _timerCandidateChordPreviewIndex = (_timerCandidateChordPreviewIndex + delta + list.Count) % list.Count;
 
+            await EnsureTimerSwitcherTipClosedBeforeOpenAsync().ConfigureAwait(true);
             ApplyTimerCandidateChordSwitcherUi(list, _timerCandidateChordPreviewIndex);
             EnsureTimerCandidateChordPollStarted();
         }
@@ -804,6 +1266,18 @@ public sealed partial class MainWindow : Window
 
         if (!TimerCandidateSwitcherTip.IsOpen)
             TimerCandidateSwitcherTip.IsOpen = true;
+
+        _dbgChordLastApplyTicks = Environment.TickCount64;
+
+        ChordDebugLog(
+            "H-open",
+            nameof(ApplyTimerCandidateChordSwitcherUi),
+            "after_IsOpen_true",
+            new Dictionary<string, object?>
+            {
+                ["previewIndex"] = previewIndex,
+                ["tipNowOpen"] = TimerCandidateSwitcherTip.IsOpen
+            });
     }
 
     private void EnsureTimerCandidateChordPollStarted()
@@ -817,6 +1291,16 @@ public sealed partial class MainWindow : Window
         t.IsRepeating = true;
         t.Tick += OnTimerCandidateChordPollTick;
         t.Start();
+
+        // 定时器首 tick 在 Interval 之后，仅靠首 tick 会推迟「已松手」的检测，TeachingTip / 列表动画易显得卡住；下一调度项先跑一轮。
+        ChordDebugLog("H-disp", nameof(EnsureTimerCandidateChordPollStarted), "before_try_enqueue_poll", new Dictionary<string, object?>());
+
+        var enqOk = _dq.TryEnqueue(ProcessTimerCandidateChordPollCore);
+        ChordDebugLog(
+            "H-disp",
+            nameof(EnsureTimerCandidateChordPollStarted),
+            "after_try_enqueue_poll",
+            new Dictionary<string, object?> { ["enqueuedOk"] = enqOk });
     }
 
     private void StopTimerCandidateChordPoll()
@@ -829,10 +1313,33 @@ public sealed partial class MainWindow : Window
         _timerCandidateChordPoll = null;
     }
 
-    private void OnTimerCandidateChordPollTick(DispatcherQueueTimer sender, object args)
+    private void OnTimerCandidateChordPollTick(DispatcherQueueTimer sender, object args) =>
+        ProcessTimerCandidateChordPollCore();
+
+    private void ProcessTimerCandidateChordPollCore()
     {
+        var ctrl = HotkeyRecordingPhysicalModifiers.IsPhysicalControlDown();
+        var tab = HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkTab);
+        ChordDebugLog(
+            "H-poll",
+            nameof(ProcessTimerCandidateChordPollCore),
+            "enter",
+            new Dictionary<string, object?>
+            {
+                ["active"] = _timerCandidateChordActive,
+                ["ctrlDown"] = ctrl,
+                ["tabDown"] = tab,
+                ["tipOpen"] = TimerCandidateSwitcherTip.IsOpen,
+                ["msSinceLastApply"] = Environment.TickCount64 - _dbgChordLastApplyTicks
+            });
+
         if (!_timerCandidateChordActive)
         {
+            ChordDebugLog(
+                "H-stale",
+                nameof(ProcessTimerCandidateChordPollCore),
+                "inactive_still_poll_tick",
+                new Dictionary<string, object?> { ["tipOpen"] = TimerCandidateSwitcherTip.IsOpen });
             StopTimerCandidateChordPoll();
             return;
         }
@@ -843,9 +1350,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkControl)
-            && !HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkTab))
+        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalControlDown())
         {
+            ChordDebugLog("H-rel", nameof(ProcessTimerCandidateChordPollCore), "commit_ctrl_up", new Dictionary<string, object?>
+            {
+                ["tabStillDownHint"] = tab
+            });
             StopTimerCandidateChordPoll();
             _ = CommitTimerCandidateChordFromChordAsync();
         }
@@ -856,7 +1366,7 @@ public sealed partial class MainWindow : Window
         if (!_timerCandidateChordActive)
         {
             if (resetUi)
-                TimerCandidateSwitcherTip.IsOpen = false;
+                HideTimerSwitcherTipWithRetryEnqueue();
             return;
         }
 
@@ -865,16 +1375,145 @@ public sealed partial class MainWindow : Window
         _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
 
         if (resetUi)
+            HideTimerSwitcherTipWithRetryEnqueue();
+    }
+
+    private void BeginTimerSwitcherTipCloseWait()
+    {
+        if (_timerCandidateTipCloseTcs is { Task: { IsCompleted: false } })
+            return;
+
+        _timerCandidateTipCloseTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>
+    /// TeachingTip 在弹出过渡中 IsOpen getter 可能已为 false 但 Closed 未触发；日志 H-teach / post-fix 第 108–113 行。
+    /// 先登记等待 Closed，同步关并 High 队列再关一次，不引入 Sleep。
+    /// </summary>
+    private void HideTimerSwitcherTipWithRetryEnqueue()
+    {
+        BeginTimerSwitcherTipCloseWait();
+
+        TimerCandidateSwitcherTip.IsOpen = false;
+
+        ChordDebugLog(
+            "H-hide",
+            nameof(HideTimerSwitcherTipWithRetryEnqueue),
+            "after_sync_hide",
+            new Dictionary<string, object?>
+            {
+                ["tipStillOpenGetter"] = TimerCandidateSwitcherTip.IsOpen,
+                ["closeWaitPending"] = _timerCandidateTipCloseTcs is { Task.IsCompleted: false },
+            });
+
+        var ok = _dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
+        {
             TimerCandidateSwitcherTip.IsOpen = false;
+
+            ChordDebugLog(
+                "H-hide",
+                nameof(HideTimerSwitcherTipWithRetryEnqueue),
+                "after_enqueue_high_hide",
+                new Dictionary<string, object?> { ["tipStillOpenGetter"] = TimerCandidateSwitcherTip.IsOpen });
+        });
+
+        ChordDebugLog(
+            "H-hide",
+            nameof(HideTimerSwitcherTipWithRetryEnqueue),
+            "enqueue_high_retry_scheduled",
+            new Dictionary<string, object?> { ["enqueuedOk"] = ok });
+    }
+
+    private async Task EnsureTimerSwitcherTipClosedBeforeOpenAsync()
+    {
+        if (_timerCandidateTipCloseTcs is null && !TimerCandidateSwitcherTip.IsOpen)
+            return;
+
+        ChordDebugLog(
+            "H-wait",
+            nameof(EnsureTimerSwitcherTipClosedBeforeOpenAsync),
+            "wait_begin",
+            new Dictionary<string, object?>
+            {
+                ["tipOpen"] = TimerCandidateSwitcherTip.IsOpen,
+                ["closeWaitPending"] = _timerCandidateTipCloseTcs is { Task.IsCompleted: false },
+            });
+
+        if (TimerCandidateSwitcherTip.IsOpen)
+            HideTimerSwitcherTipWithRetryEnqueue();
+
+        await AwaitTimerSwitcherTipClosedAsync().ConfigureAwait(true);
+    }
+
+    private async Task AwaitTimerSwitcherTipClosedAsync()
+    {
+        if (_timerCandidateTipCloseTcs is null && !TimerCandidateSwitcherTip.IsOpen)
+            return;
+
+        if (_timerCandidateTipCloseTcs is null)
+            BeginTimerSwitcherTipCloseWait();
+
+        var tcs = _timerCandidateTipCloseTcs;
+        if (tcs is null)
+            return;
+
+        var waitTask = tcs.Task;
+        var completed = await Task.WhenAny(waitTask, Task.Delay(400)).ConfigureAwait(true);
+        if (completed == waitTask)
+        {
+            ChordDebugLog("H-wait", nameof(AwaitTimerSwitcherTipClosedAsync), "closed_received", new Dictionary<string, object?>());
+            return;
+        }
+
+        ChordDebugLog(
+            "H-wait",
+            nameof(AwaitTimerSwitcherTipClosedAsync),
+            "wait_timeout_400ms",
+            new Dictionary<string, object?> { ["tipOpen"] = TimerCandidateSwitcherTip.IsOpen });
+
+        _timerCandidateTipCloseTcs = null;
+        TimerCandidateSwitcherTip.IsOpen = false;
     }
 
     private async Task CommitTimerCandidateChordFromChordAsync()
     {
-        await _timerCandidateChordGate.WaitAsync();
+        ChordDebugLog("H-commit", nameof(CommitTimerCandidateChordFromChordAsync), "before_gate", new Dictionary<string, object?>());
+        Guid? switchTodoId = null;
+        await _timerCandidateChordGate.WaitAsync().ConfigureAwait(true);
         try
         {
-            if (!_timerCandidateChordActive || _timerCandidateChordList.Count == 0)
+            ChordDebugLog(
+                "H-commit",
+                nameof(CommitTimerCandidateChordFromChordAsync),
+                "after_gate",
+                new Dictionary<string, object?>
+                {
+                    ["active"] = _timerCandidateChordActive,
+                    ["tipOpen"] = TimerCandidateSwitcherTip.IsOpen,
+                    ["listCount"] = _timerCandidateChordList.Count,
+                });
+            if (!_timerCandidateChordActive)
+            {
+                ChordDebugLog(
+                    "H-commit",
+                    nameof(CommitTimerCandidateChordFromChordAsync),
+                    "abort_inactive_tip_close_attempt",
+                    new Dictionary<string, object?> { ["tipOpen"] = TimerCandidateSwitcherTip.IsOpen });
+                if (TimerCandidateSwitcherTip.IsOpen)
+                    HideTimerSwitcherTipWithRetryEnqueue();
                 return;
+            }
+
+            if (_timerCandidateChordList.Count == 0)
+            {
+                ChordDebugLog(
+                    "H-commit",
+                    nameof(CommitTimerCandidateChordFromChordAsync),
+                    "abort_empty_before_cancel_tip",
+                    new Dictionary<string, object?>());
+                CancelTimerCandidateChord(resetUi: true);
+                return;
+            }
 
             StopTimerCandidateChordPoll();
             _timerCandidateChordActive = false;
@@ -884,23 +1523,44 @@ public sealed partial class MainWindow : Window
             var id = list[idx].Id;
             _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
 
-            TimerCandidateSwitcherTip.IsOpen = false;
+            var sameTodoAsSnapshot = id == _activeTimer.Snapshot.ActiveTodoId;
+            ChordDebugLog(
+                "H-commit",
+                nameof(CommitTimerCandidateChordFromChordAsync),
+                "before_close_tip_main",
+                new Dictionary<string, object?>
+                {
+                    ["previewIdx"] = idx,
+                    ["sameTodo"] = sameTodoAsSnapshot,
+                });
 
-            if (id != _activeTimer.Snapshot.ActiveTodoId)
-            {
-                try
-                {
-                    await _activeTimer.SwitchToTodoAsync(id);
-                }
-                catch
-                {
-                    // best-effort
-                }
-            }
+            HideTimerSwitcherTipWithRetryEnqueue();
+
+            if (!sameTodoAsSnapshot)
+                switchTodoId = id;
         }
         finally
         {
             _timerCandidateChordGate.Release();
+        }
+
+        await AwaitTimerSwitcherTipClosedAsync().ConfigureAwait(true);
+
+        if (switchTodoId is { } todoId)
+        {
+            ChordDebugLog(
+                "H-commit",
+                nameof(CommitTimerCandidateChordFromChordAsync),
+                "before_switch_todo",
+                new Dictionary<string, object?> { ["todoId"] = todoId.ToString() });
+            try
+            {
+                await _activeTimer.SwitchToTodoAsync(todoId).ConfigureAwait(true);
+            }
+            catch
+            {
+                // best-effort
+            }
         }
     }
 
@@ -969,6 +1629,9 @@ public sealed partial class MainWindow : Window
             MinWidth = 320,
             MaxHeight = 420
         };
+        if (Application.Current.Resources.TryGetValue("TimerCandidatePickerListViewItemStyle", out var itemStyleObj)
+            && itemStyleObj is Style itemStyle)
+            lv.ItemContainerStyle = itemStyle;
         var current = _activeTimer.Snapshot.ActiveTodoId;
         if (current is { } id)
         {

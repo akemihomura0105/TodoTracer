@@ -19,6 +19,10 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
     private int _nextId = 1;
     private readonly object _gate = new();
 
+    private List<HotkeyBindingDto>? _cachedBindings;
+    /// <seealso cref="IGlobalHotkeyManager.SetForegroundRestrictedHotkeysEnabled"/>
+    private bool _registerForegroundRestrictedHotkeys = true;
+
     private enum HotkeyDispatchKind
     {
         /// <summary>单一注册：<see cref="HotkeyBindingHelpers.GetEffectiveAllowBackground"/> 为 false 时仅前台触发。</summary>
@@ -65,6 +69,8 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
     {
         lock (_gate)
         {
+            _cachedBindings = bindings.ToList();
+
             if (_hwnd == 0)
                 return HotkeyApplyResult.Failed(
                     [new HotkeyRegistrationFailure(
@@ -74,92 +80,121 @@ public sealed class GlobalHotkeyManager : IGlobalHotkeyManager, IDisposable
                                 HotkeyModifiers.None, 0, null, null),
                         unchecked((int)0x80004003))]); // E_POINTER 占位：窗口句柄未就绪
 
-            var backupPairs = _idToEntry.OrderBy(x => x.Key).Select(x => x.Value).ToList();
-            var backupIds = _idToEntry.Keys.OrderBy(x => x).ToList();
-            foreach (var id in backupIds)
-                _ = UnregisterHotKey(_hwnd, id);
+            return ReapplyCachedBindingsLocked();
+        }
+    }
 
-            _idToEntry.Clear();
+    public HotkeyApplyResult SetForegroundRestrictedHotkeysEnabled(bool enabled)
+    {
+        lock (_gate)
+        {
+            _registerForegroundRestrictedHotkeys = enabled;
+            if (_hwnd == 0 || _cachedBindings is null || _cachedBindings.Count == 0)
+                return HotkeyApplyResult.Success;
+
+            return ReapplyCachedBindingsLocked();
+        }
+    }
+
+    private HotkeyApplyResult ReapplyCachedBindingsLocked()
+    {
+        var bindings = _cachedBindings ?? [];
+
+        var backupPairs = _idToEntry.OrderBy(x => x.Key).Select(x => x.Value).ToList();
+        var backupIds = _idToEntry.Keys.OrderBy(x => x).ToList();
+        foreach (var id in backupIds)
+            _ = UnregisterHotKey(_hwnd, id);
+
+        _idToEntry.Clear();
+        _nextId = 1;
+
+        var failures = new List<HotkeyRegistrationFailure>();
+        var staged = new List<KeyValuePair<int, HotkeyRegistrationEntry>>();
+
+        void StageFailure(HotkeyBindingDto binding, int err, HotkeyRegistrationSlot slot) =>
+            failures.Add(new HotkeyRegistrationFailure(binding, err, slot));
+
+        bool TryRegister(uint mods, uint vk, HotkeyBindingDto binding, HotkeyDispatchKind kind, HotkeyRegistrationSlot slot)
+        {
+            var id = _nextId++;
+            if (!RegisterHotKey(_hwnd, id, mods & 0x000F, vk))
+            {
+                var err = Marshal.GetLastWin32Error();
+                Trace.WriteLine(
+                    $"[GlobalHotkeyManager] RegisterHotKey 失败：Action={binding.Action}, Kind={kind}, Modifiers=0x{mods:X}, Vk=0x{vk:X2}, Id={id}, Win32={err}");
+                StageFailure(binding, err, slot);
+                return false;
+            }
+
+            staged.Add(new KeyValuePair<int, HotkeyRegistrationEntry>(id, new HotkeyRegistrationEntry(binding, kind)));
+            return true;
+        }
+
+        foreach (var binding in bindings.Where(HotkeyBindingHelpers.IsRegisterable))
+        {
+            var fgMods = (uint)binding.Modifiers & 0x000F;
+            if (HotkeyBindingHelpers.UsesSplitForegroundBackgroundRegistration(binding)
+                && HotkeyBindingHelpers.IsBackgroundRegisterable(binding))
+            {
+                var bgMods = (uint)binding.BackgroundModifiers!.Value & 0x000F;
+                var bgVk = binding.BackgroundVirtualKey!.Value;
+
+                // 与原先的 TryRegister(fg) && TryRegister(bg) 一致：前景槽失败则不尝试后台槽。
+                if (_registerForegroundRestrictedHotkeys
+                    && !TryRegister(fgMods, binding.VirtualKey, binding, HotkeyDispatchKind.ForegroundOnly,
+                        HotkeyRegistrationSlot.Foreground))
+                    continue;
+
+                _ = TryRegister(bgMods, bgVk, binding, HotkeyDispatchKind.BackgroundOnly,
+                    HotkeyRegistrationSlot.Background);
+            }
+            else
+            {
+                var allowBg = HotkeyBindingHelpers.GetEffectiveAllowBackground(binding);
+                if (allowBg || _registerForegroundRestrictedHotkeys)
+                    _ = TryRegister(fgMods, binding.VirtualKey, binding, HotkeyDispatchKind.Unified,
+                        HotkeyRegistrationSlot.Foreground);
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            foreach (var id in staged.Select(p => p.Key))
+                _ = UnregisterHotKey(_hwnd, id);
+            staged.Clear();
             _nextId = 1;
 
-            var failures = new List<HotkeyRegistrationFailure>();
-            var staged = new List<KeyValuePair<int, HotkeyRegistrationEntry>>();
-
-            void StageFailure(HotkeyBindingDto binding, int err, HotkeyRegistrationSlot slot) =>
-                failures.Add(new HotkeyRegistrationFailure(binding, err, slot));
-
-            bool TryRegister(uint mods, uint vk, HotkeyBindingDto binding, HotkeyDispatchKind kind, HotkeyRegistrationSlot slot)
+            foreach (var entry in backupPairs)
             {
+                var binding = entry.Binding;
+                uint mods;
+                uint vk;
+                switch (entry.DispatchKind)
+                {
+                    case HotkeyDispatchKind.BackgroundOnly:
+                        mods = (uint)binding.BackgroundModifiers!.Value & 0x000F;
+                        vk = binding.BackgroundVirtualKey!.Value;
+                        break;
+                    default:
+                        mods = (uint)binding.Modifiers & 0x000F;
+                        vk = binding.VirtualKey;
+                        break;
+                }
+
                 var id = _nextId++;
                 if (!RegisterHotKey(_hwnd, id, mods & 0x000F, vk))
-                {
-                    var err = Marshal.GetLastWin32Error();
-                    Trace.WriteLine(
-                        $"[GlobalHotkeyManager] RegisterHotKey 失败：Action={binding.Action}, Kind={kind}, Modifiers=0x{mods:X}, Vk=0x{vk:X2}, Id={id}, Win32={err}");
-                    StageFailure(binding, err, slot);
-                    return false;
-                }
+                    break;
 
-                staged.Add(new KeyValuePair<int, HotkeyRegistrationEntry>(id, new HotkeyRegistrationEntry(binding, kind)));
-                return true;
+                _idToEntry[id] = entry;
             }
 
-            foreach (var binding in bindings.Where(HotkeyBindingHelpers.IsRegisterable))
-            {
-                var fgMods = (uint)binding.Modifiers & 0x000F;
-                if (HotkeyBindingHelpers.UsesSplitForegroundBackgroundRegistration(binding)
-                    && HotkeyBindingHelpers.IsBackgroundRegisterable(binding))
-                {
-                    var bgMods = (uint)binding.BackgroundModifiers!.Value & 0x000F;
-                    var bgVk = binding.BackgroundVirtualKey!.Value;
-                    _ = TryRegister(fgMods, binding.VirtualKey, binding, HotkeyDispatchKind.ForegroundOnly, HotkeyRegistrationSlot.Foreground)
-                        && TryRegister(bgMods, bgVk, binding, HotkeyDispatchKind.BackgroundOnly, HotkeyRegistrationSlot.Background);
-                }
-                else
-                {
-                    _ = TryRegister(fgMods, binding.VirtualKey, binding, HotkeyDispatchKind.Unified, HotkeyRegistrationSlot.Foreground);
-                }
-            }
-
-            if (failures.Count > 0)
-            {
-                foreach (var id in staged.Select(p => p.Key))
-                    _ = UnregisterHotKey(_hwnd, id);
-                staged.Clear();
-                _nextId = 1;
-
-                foreach (var entry in backupPairs)
-                {
-                    var binding = entry.Binding;
-                    uint mods;
-                    uint vk;
-                    switch (entry.DispatchKind)
-                    {
-                        case HotkeyDispatchKind.BackgroundOnly:
-                            mods = (uint)binding.BackgroundModifiers!.Value & 0x000F;
-                            vk = binding.BackgroundVirtualKey!.Value;
-                            break;
-                        default:
-                            mods = (uint)binding.Modifiers & 0x000F;
-                            vk = binding.VirtualKey;
-                            break;
-                    }
-
-                    var id = _nextId++;
-                    if (!RegisterHotKey(_hwnd, id, mods & 0x000F, vk))
-                        break;
-
-                    _idToEntry[id] = entry;
-                }
-
-                return HotkeyApplyResult.Failed(failures);
-            }
-
-            foreach (var pair in staged)
-                _idToEntry[pair.Key] = pair.Value;
-
-            return HotkeyApplyResult.Success;
+            return HotkeyApplyResult.Failed(failures);
         }
+
+        foreach (var pair in staged)
+            _idToEntry[pair.Key] = pair.Value;
+
+        return HotkeyApplyResult.Success;
     }
 
     public void Dispose()

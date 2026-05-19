@@ -18,5 +18,11 @@ public interface IGlobalHotkeyManager
     /// </summary>
     HotkeyApplyResult ApplyBindings(IReadOnlyList<HotkeyBindingDto> bindings);
 
+    /// <summary>
+    /// 在主窗口失去焦点时为 false：<c>RegisterHotKey</c> 会全局占用快捷键，单靠 WM 过滤无法把按键让给其它进程。
+    /// 为 true 时再注册前台专用槽位与不允许后台的统一热键。
+    /// </summary>
+    HotkeyApplyResult SetForegroundRestrictedHotkeysEnabled(bool enabled);
+
     event EventHandler<HotkeyInvokedEventArgs>? HotkeyInvoked;
 }

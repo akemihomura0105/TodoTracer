@@ -26,9 +26,10 @@ public static class AppSettingsHotkeyResolver
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerStartPause,
             HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x20, null, null, true),
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerNextTodo,
-            HotkeyModifiers.Control, 0x09, null, null, true),
+            HotkeyModifiers.Control, 0x09, null, null, true,
+            HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x58),
         new HotkeyBindingDto(Guid.NewGuid(), HotkeyAction.TimerPreviousTodo,
-            HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x58, null, null, true)
+            HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x09, null, null, false)
     ];
 
     /// <summary>

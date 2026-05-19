@@ -28,6 +28,9 @@ public interface ITodoCommandService
 
     Task<Guid> CreateCustomTagAsync(string displayName, CancellationToken cancellationToken = default);
 
+    /// <summary>按侧栏顺序更新全部自定义标签的展示顺序（NavSidebarOrder）。</summary>
+    Task UpdateCustomTagsNavOrderAsync(IReadOnlyList<Guid> orderedCustomTagIds, CancellationToken cancellationToken = default);
+
     Task RenameTagAsync(Guid tagId, string newDisplayName, CancellationToken cancellationToken = default);
 
     /// <summary>

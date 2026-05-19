@@ -10,6 +10,8 @@
         <WindowsPackageType>None</WindowsPackageType>
         <EnableMsixTooling>true</EnableMsixTooling>
         <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+        <!-- WinUI/CsWinRT 与 PublishTrimmed 不兼容；各 PublishProfile 亦设为 false -->
+        <PublishTrimmed>false</PublishTrimmed>
 
         <!-- Project Options -->
         <Nullable>enable</Nullable>
@@ -23,6 +25,7 @@
         <UseRidGraph>true</UseRidGraph>
         <Platforms>x86;x64;ARM64</Platforms>
         <ApplicationManifest>app.manifest</ApplicationManifest>
+        <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
         <!-- dotnet run / MSBuild Run：未打包 WinUI 必须从输出目录启动，否则 MRT 失败 -->
         <RunWorkingDirectory>$(TargetDir)</RunWorkingDirectory>
         <PublishProfile>win-$(Platform).pubxml</PublishProfile>
@@ -38,6 +41,9 @@
         <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
         <Content Include="Assets\StoreLogo.png" />
         <Content Include="Assets\Wide310x150Logo.scale-200.png" />
+        <Content Include="Assets\AppIcon.ico">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </Content>
     </ItemGroup>
 
     <ItemGroup>

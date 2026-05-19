@@ -28,7 +28,8 @@ public sealed record TagDto(
     Guid Id,
     TagKind Kind,
     string DisplayName,
-    int TodoCount);
+    int TodoCount,
+    double NavSidebarOrder);
 
 public sealed record SmartListDto(Guid Id, string Name, SmartListCombineMode CombineMode, IReadOnlyList<Guid> TagIds);
 
