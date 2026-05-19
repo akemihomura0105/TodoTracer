@@ -57,7 +57,14 @@ public sealed partial class MainWindow : Window
     // Ctrl+Tab（及 Ctrl+Shift+Tab）计时候选：仅 TeachingTip 内高亮预览；松 **Ctrl** 即提交当前预览。
     // Tab 通过 GetAsyncKeyState 常与 Ctrl「不同步」，若再等 Tab 放行会在极快松键时卡住 UI（TeachingTip/ListView）。
     private const int VkTab = 0x09;
+    private const int VkShift = 0x10;
     private const int VkEscape = 0x1B;
+    /// <summary>Tab 按下后修饰键状态可能瞬时抖动，此窗口内忽略 Ctrl 松开检测。</summary>
+    private const int TimerCandidateChordStepGraceMs = 200;
+    /// <summary>连续若干轮询 tick 均检测为 Ctrl 已松开才提交（50ms × 4 = 200ms）。</summary>
+    private const int TimerCandidateChordCtrlReleasePollsRequired = 4;
+    /// <summary>轮询检测 Tab 上升沿时与热键步进的最小间隔，避免同一次按键重复步进。</summary>
+    private const int TimerCandidateChordTabEdgeMinStepMs = 80;
 
     // #region agent log (debug Ctrl+Tab / TeachingTip)
     private static string DebugChordLogPath()
@@ -110,6 +117,10 @@ public sealed partial class MainWindow : Window
     private int _timerCandidateChordPreviewIndex;
     /// <summary>最近一次 ApplyTeachingTip/UI 的系统 tick（用于测量轮询首轮相对打开的延迟）。</summary>
     private long _dbgChordLastApplyTicks;
+    private long _timerCandidateChordLastStepTicks;
+    private int _timerCandidateChordCtrlReleasedPolls;
+    private bool _timerCandidateChordPrevTabDown;
+    private bool _timerCandidateChordSuppressSelectionSync;
     /// <summary>等待 <see cref="TimerCandidateSwitcherTip"/> 的 Closed；弹出过渡中 IsOpen getter 可能已为 false 但视觉未收齐。</summary>
     private TaskCompletionSource? _timerCandidateTipCloseTcs;
     /// <summary>与 <see cref="TimerCandidateSwitcherListView"/> 共享引用，避免每次 Tab 重置 ItemsSource 触发整列表项重建与过渡动画。</summary>
@@ -164,6 +175,33 @@ public sealed partial class MainWindow : Window
         TimerCandidateSwitcherTip.Closed += OnTimerCandidateSwitcherTipClosed;
 
         TimerCandidateSwitcherListView.ItemsSource = _timerCandidateSwitcherItems;
+    }
+
+    private void OnTimerCandidateSwitcherListViewSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_timerCandidateChordActive)
+            return;
+        if (_timerCandidateChordSuppressSelectionSync)
+            return;
+        if (TimerCandidateSwitcherListView.SelectedItem is not TimerCandidateDto sel)
+            return;
+
+        var idx = -1;
+        for (var i = 0; i < _timerCandidateSwitcherItems.Count; i++)
+        {
+            if (_timerCandidateSwitcherItems[i].Id == sel.Id)
+            {
+                idx = i;
+                break;
+            }
+        }
+
+        if (idx < 0)
+            return;
+
+        _timerCandidateChordPreviewIndex = idx;
+        _timerCandidateChordLastStepTicks = Environment.TickCount64;
+        _timerCandidateChordCtrlReleasedPolls = 0;
     }
 
     /// <summary>应用内 Ctrl+N：聚焦当前列表页底部快速添加（不注册全局热键）。</summary>
@@ -1154,13 +1192,6 @@ public sealed partial class MainWindow : Window
 
         _timerCandidateTipCloseTcs?.TrySetResult();
         _timerCandidateTipCloseTcs = null;
-
-        if (_timerCandidateChordActive)
-        {
-            StopTimerCandidateChordPoll();
-            _timerCandidateChordActive = false;
-            _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
-        }
     }
 
     private static int FindTimerCandidateIndex(IReadOnlyList<TimerCandidateDto> list, Guid? activeTodoId)
@@ -1182,6 +1213,11 @@ public sealed partial class MainWindow : Window
         await _timerCandidateChordGate.WaitAsync().ConfigureAwait(true);
         try
         {
+            var now = Environment.TickCount64;
+            if (_timerCandidateChordActive
+                && now - _timerCandidateChordLastStepTicks < TimerCandidateChordTabEdgeMinStepMs)
+                return;
+
             IReadOnlyList<TimerCandidateDto> list;
             try
             {
@@ -1216,7 +1252,9 @@ public sealed partial class MainWindow : Window
             else
                 _timerCandidateChordPreviewIndex = (_timerCandidateChordPreviewIndex + delta + list.Count) % list.Count;
 
-            await EnsureTimerSwitcherTipClosedBeforeOpenAsync().ConfigureAwait(true);
+            _timerCandidateChordLastStepTicks = Environment.TickCount64;
+            _timerCandidateChordCtrlReleasedPolls = 0;
+            _timerCandidateChordPrevTabDown = HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkTab);
             ApplyTimerCandidateChordSwitcherUi(list, _timerCandidateChordPreviewIndex);
             EnsureTimerCandidateChordPollStarted();
         }
@@ -1261,8 +1299,16 @@ public sealed partial class MainWindow : Window
         var preview = _timerCandidateSwitcherItems[previewIndex];
         // 保持 TeachingTip.Title 与 XAML 一致；不在每次预览步改写标题，以免 Flyout 标题区宽度跳动。
 
-        TimerCandidateSwitcherListView.SelectedItem = preview;
-        TimerCandidateSwitcherListView.ScrollIntoView(preview);
+        _timerCandidateChordSuppressSelectionSync = true;
+        try
+        {
+            TimerCandidateSwitcherListView.SelectedItem = preview;
+            TimerCandidateSwitcherListView.ScrollIntoView(preview);
+        }
+        finally
+        {
+            _timerCandidateChordSuppressSelectionSync = false;
+        }
 
         if (!TimerCandidateSwitcherTip.IsOpen)
             TimerCandidateSwitcherTip.IsOpen = true;
@@ -1350,15 +1396,46 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!HotkeyRecordingPhysicalModifiers.IsPhysicalControlDown())
+        if (ctrl)
         {
-            ChordDebugLog("H-rel", nameof(ProcessTimerCandidateChordPollCore), "commit_ctrl_up", new Dictionary<string, object?>
+            _timerCandidateChordCtrlReleasedPolls = 0;
+
+            // 按住 Ctrl 时监听 Tab 上升沿，支持 Ctrl+Tab+Tab+… 连切（RegisterHotKey 不保证每次 Tab 都触发）。
+            if (tab && !_timerCandidateChordPrevTabDown)
             {
-                ["tabStillDownHint"] = tab
-            });
-            StopTimerCandidateChordPoll();
-            _ = CommitTimerCandidateChordFromChordAsync();
+                _timerCandidateChordPrevTabDown = true;
+                var msSinceStep = Environment.TickCount64 - _timerCandidateChordLastStepTicks;
+                if (msSinceStep >= TimerCandidateChordTabEdgeMinStepMs)
+                {
+                    var shift = HotkeyRecordingPhysicalModifiers.IsPhysicalKeyDown(VkShift);
+                    _ = OnTimerCandidateChordStepAsync(shift ? -1 : 1);
+                }
+            }
         }
+        else
+        {
+            var msSinceStep = Environment.TickCount64 - _timerCandidateChordLastStepTicks;
+            if (msSinceStep < TimerCandidateChordStepGraceMs)
+            {
+                _timerCandidateChordCtrlReleasedPolls = 0;
+            }
+            else
+            {
+                _timerCandidateChordCtrlReleasedPolls++;
+                if (_timerCandidateChordCtrlReleasedPolls >= TimerCandidateChordCtrlReleasePollsRequired)
+                {
+                    ChordDebugLog("H-rel", nameof(ProcessTimerCandidateChordPollCore), "commit_ctrl_up", new Dictionary<string, object?>
+                    {
+                        ["tabStillDownHint"] = tab,
+                        ["ctrlReleasedPolls"] = _timerCandidateChordCtrlReleasedPolls
+                    });
+                    StopTimerCandidateChordPoll();
+                    _ = CommitTimerCandidateChordFromChordAsync();
+                }
+            }
+        }
+
+        _timerCandidateChordPrevTabDown = tab;
     }
 
     private void CancelTimerCandidateChord(bool resetUi)
@@ -1373,6 +1450,8 @@ public sealed partial class MainWindow : Window
         StopTimerCandidateChordPoll();
         _timerCandidateChordActive = false;
         _timerCandidateChordList = Array.Empty<TimerCandidateDto>();
+        _timerCandidateChordCtrlReleasedPolls = 0;
+        _timerCandidateChordPrevTabDown = false;
 
         if (resetUi)
             HideTimerSwitcherTipWithRetryEnqueue();

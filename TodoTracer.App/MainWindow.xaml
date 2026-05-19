@@ -196,8 +196,9 @@
                 <ListView
                     x:Name="TimerCandidateSwitcherListView"
                     MaxHeight="360"
-                    IsItemClickEnabled="False"
+                    IsItemClickEnabled="True"
                     IsTabStop="False"
+                    SelectionChanged="OnTimerCandidateSwitcherListViewSelectionChanged"
                     SelectionMode="Single"
                     ScrollViewer.VerticalScrollBarVisibility="Auto">
                     <ListView.ItemContainerTransitions>

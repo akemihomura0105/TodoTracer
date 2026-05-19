@@ -126,8 +126,13 @@ public sealed partial class SettingsPage : Page
         try
         {
             var q = App.CurrentHost.GetRequiredService<ITodoQueryService>();
+            var tags = App.CurrentHost.GetRequiredService<ITagRegistry>();
             var today = await q.QueryTodayAsync();
             var inbox = await q.QueryInboxAsync();
+            var residentId = await tags.GetResidentTagIdAsync();
+            var resident = await q.QueryByTagAsync(residentId);
+            var residentLabel = (await q.GetTagsAsync())
+                .FirstOrDefault(t => t.Kind == TagKind.Resident)?.DisplayName ?? "常驻";
 
             var seen = new HashSet<Guid>();
             var list = new List<BookmarkTodoPick> { new(null, "（未选择目标）") };
@@ -143,6 +148,13 @@ public sealed partial class SettingsPage : Page
                 if (!seen.Add(t.Id))
                     continue;
                 list.Add(new BookmarkTodoPick(t.Id, $"未完成 · {t.Title}"));
+            }
+
+            foreach (var t in resident)
+            {
+                if (!seen.Add(t.Id))
+                    continue;
+                list.Add(new BookmarkTodoPick(t.Id, $"{residentLabel} · {t.Title}"));
             }
 
             _bookmarkPickItems = list;

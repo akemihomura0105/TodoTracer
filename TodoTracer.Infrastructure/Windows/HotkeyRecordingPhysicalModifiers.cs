@@ -10,6 +10,7 @@ namespace TodoTracer.Infrastructure.Windows;
 public static class HotkeyRecordingPhysicalModifiers
 {
     private const int VkShift = 0x10;
+    private const int VkControl = 0x11;
     private const int VkLeftControl = 0xA2;
     private const int VkRightControl = 0xA3;
     private const int VkMenu = 0x12;
@@ -28,11 +29,11 @@ public static class HotkeyRecordingPhysicalModifiers
     public static bool IsPhysicalKeyDown(int virtualKeyCode) => AsyncIsDown(virtualKeyCode);
 
     /// <summary>
-    /// 任一 Ctrl（左/右）是否仍被物理按住。和弦轮询与热键录制优先用此取代单一的 VK_CONTROL(0x11)，
-    /// 避免 RegisterHotKey / 快速敲键后 VK_CONTROL 状态偶发滞后导致「Ctrl+Tab 已松开却仍视作按住」。
+    /// 任一 Ctrl（左/右/通用 VK）是否仍被物理按住。快速连按 Tab 时左/右 Ctrl 位可能瞬时误报松开，
+    /// 与 VK_CONTROL 取并集可提高「按住 Ctrl 连切」时的稳定性。
     /// </summary>
     public static bool IsPhysicalControlDown() =>
-        AsyncIsDown(VkLeftControl) || AsyncIsDown(VkRightControl);
+        AsyncIsDown(VkLeftControl) || AsyncIsDown(VkRightControl) || AsyncIsDown(VkControl);
 
     /// <inheritdoc cref="HotkeyRecordingModifiers.FromPhysicalHints"/>
     public static HotkeyModifiers Snapshot()
