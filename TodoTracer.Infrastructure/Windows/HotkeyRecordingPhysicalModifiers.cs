@@ -44,4 +44,45 @@ public static class HotkeyRecordingPhysicalModifiers
         var win = AsyncIsDown(VkLeftWin) || AsyncIsDown(VkRightWin);
         return HotkeyRecordingModifiers.FromPhysicalHints(ctrl, shift, alt, win);
     }
+
+    private const uint KeyeventfKeyup = 0x0002;
+
+    /// <summary>
+    /// 全局热键触发后，向系统补发修饰键/主键的 KeyUp，避免其它进程仍认为 Ctrl/Alt 等处于按住（常见于 Ctrl+Alt 后台热键）。
+    /// </summary>
+    public static void ReleaseStuckKeysAfterHotkey(HotkeyModifiers modifiers, uint virtualKey)
+    {
+        if (modifiers.HasFlag(HotkeyModifiers.Control))
+        {
+            ReleaseKeyUpIfDown(VkLeftControl);
+            ReleaseKeyUpIfDown(VkRightControl);
+            ReleaseKeyUpIfDown(VkControl);
+        }
+
+        if (modifiers.HasFlag(HotkeyModifiers.Alt))
+            ReleaseKeyUpIfDown(VkMenu);
+
+        if (modifiers.HasFlag(HotkeyModifiers.Shift))
+            ReleaseKeyUpIfDown(VkShift);
+
+        if (modifiers.HasFlag(HotkeyModifiers.Win))
+        {
+            ReleaseKeyUpIfDown(VkLeftWin);
+            ReleaseKeyUpIfDown(VkRightWin);
+        }
+
+        if (virtualKey != 0)
+            ReleaseKeyUpIfDown((int)virtualKey);
+    }
+
+    private static void ReleaseKeyUpIfDown(int virtualKeyCode)
+    {
+        if (!AsyncIsDown(virtualKeyCode))
+            return;
+
+        keybd_event((byte)virtualKeyCode, 0, KeyeventfKeyup, 0);
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, nuint dwExtraInfo);
 }
