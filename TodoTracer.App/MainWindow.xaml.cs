@@ -368,8 +368,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // TeachingTip 等 UI 可能触发 Activated，但 Win32 前台仍是其它应用；此时勿注册 Ctrl+Tab 等前台热键（RegisterHotKey 会全局占用）。
         if (_hwnd != 0)
-            _ = SyncForegroundRestrictedHotkeysAsync(enableForegroundRestricted: true);
+            _ = SyncForegroundRestrictedHotkeysAsync(enableForegroundRestricted: IsMainWindowOrChildForeground());
     }
 
     private async Task TryHookHotkeysAsync()
@@ -470,14 +471,14 @@ public sealed partial class MainWindow : Window
 
             case HotkeyAction.TimerNextTodo:
             {
-                await OnTimerCandidateChordStepAsync(1);
+                await HandleTimerCandidateHotkeyAsync(e.Binding, delta: 1);
                 break;
             }
 
             case HotkeyAction.TimerPreviousTodo:
             {
                 // 候选顺序与「选择要计时的待办」一致（GetTimerCandidatesAsync）；在列表中上移一项，已在首项则循环到末项。
-                await OnTimerCandidateChordStepAsync(-1);
+                await HandleTimerCandidateHotkeyAsync(e.Binding, delta: -1);
                 break;
             }
 
@@ -488,6 +489,73 @@ public sealed partial class MainWindow : Window
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// 前台：Ctrl+Tab 和弦预览（TeachingTip + 松 Ctrl 提交）。后台：单步切换，不打开 UI，避免误注册前台热键或卡住修饰键。
+    /// </summary>
+    private async Task HandleTimerCandidateHotkeyAsync(HotkeyBindingDto binding, int delta)
+    {
+        if (!IsMainWindowOrChildForeground())
+        {
+            await ApplyImmediateTimerCandidateStepFromBackgroundHotkeyAsync(binding, delta);
+            return;
+        }
+
+        await OnTimerCandidateChordStepAsync(delta);
+    }
+
+    private async Task ApplyImmediateTimerCandidateStepFromBackgroundHotkeyAsync(HotkeyBindingDto binding, int delta)
+    {
+        CancelTimerCandidateChord(resetUi: true);
+
+        IReadOnlyList<TimerCandidateDto> list;
+        try
+        {
+            list = await _activeTimer.GetTimerCandidatesAsync().ConfigureAwait(true);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (list.Count == 0)
+            return;
+
+        int idx;
+        if (_activeTimer.Snapshot.ActiveTodoId is null)
+            idx = delta > 0 ? 0 : list.Count - 1;
+        else
+        {
+            var baseIdx = FindTimerCandidateIndex(list, _activeTimer.Snapshot.ActiveTodoId);
+            idx = (baseIdx + delta + list.Count) % list.Count;
+        }
+
+        var id = list[idx].Id;
+        if (id != _activeTimer.Snapshot.ActiveTodoId)
+        {
+            try
+            {
+                await _activeTimer.SwitchToTodoAsync(id).ConfigureAwait(true);
+            }
+            catch
+            {
+                // best-effort
+            }
+
+            if (!_activeTimer.Snapshot.IsRunning)
+                AppNotificationToast.Show("TodoTracer", "已切换（未自动开始计时）", "TodoTracer.ActiveTimer");
+        }
+
+        var releaseMods = binding.Modifiers;
+        var releaseVk = binding.VirtualKey;
+        if (HotkeyBindingHelpers.HasDistinctBackgroundHotkey(binding))
+        {
+            releaseMods = binding.BackgroundModifiers!.Value;
+            releaseVk = binding.BackgroundVirtualKey!.Value;
+        }
+
+        HotkeyRecordingPhysicalModifiers.ReleaseStuckKeysAfterHotkey(releaseMods, releaseVk);
     }
 
     private async Task HandleTimerBookmarkHotkeyAsync(HotkeyBindingDto binding)
